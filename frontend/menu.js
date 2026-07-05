@@ -1,11 +1,9 @@
-// Suspect Search portal top navigation. This is a dedicated single-scenario app; its
-// feature modules are the primary (flat, perm-gated) navigation alongside Dashboard
-// and Audit. Settings groups the common admin sub-pages.
-// Scenario UI lives in this app's own `views/` (NOT platform/web).
+// Suspect-Search portal navigation. Scenario UI lives in this app's own views/.
 export const menuItems = [
   { title: "Dashboard", icon: "heroicons-outline:home", link: "/" },
-  { title: "Home", icon: "heroicons-outline:squares-2x2", link: "/home", perm: "suspect.read" },
-  // Add this scenario's feature nav items here.
+  { title: "Search", icon: "heroicons-outline:magnifying-glass", link: "/search", perm: "suspect.search" },
+  { title: "Cameras", icon: "heroicons-outline:video-camera", link: "/cameras", perm: "suspect.camera.read" },
+  { title: "Live", icon: "heroicons-outline:signal", link: "/live", perm: "suspect.camera.read" },
   { title: "Audit", icon: "heroicons-outline:clipboard-document-list", link: "/audit", perm: "audit.read" },
   {
     title: "Settings",

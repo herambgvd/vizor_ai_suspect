@@ -1,22 +1,22 @@
-"""Suspect Search domain permissions — registered into the shared catalog at import time.
-
-Feature/scenario code declares its own permission keys so they appear in the role
-editor and can gate routes. Imported by app/api so registration happens on startup.
-"""
+"""Suspect-Search domain permissions — registered into the shared catalog at import time."""
 
 from __future__ import annotations
 
 from edge.auth import PERMISSIONS, Permission
 
 
-class ScenarioPerm:
-    """Suspect Search permission keys. Extended per feature."""
+class SuspectPerm:
+    """Suspect-Search permission keys."""
 
-    READ = "suspect.read"
-    MANAGE = "suspect.manage"
+    SEARCH = "suspect.search"
+    CAMERA_READ = "suspect.camera.read"
+    CAMERA_MANAGE = "suspect.camera.manage"
+    SETTINGS_MANAGE = "suspect.settings.manage"
 
 
 PERMISSIONS.register(
-    Permission(ScenarioPerm.READ, "View Suspect Search", "Suspect Search"),
-    Permission(ScenarioPerm.MANAGE, "Manage Suspect Search", "Suspect Search"),
+    Permission(SuspectPerm.SEARCH, "Run suspect archive search + indexing", "Suspect · Search"),
+    Permission(SuspectPerm.CAMERA_READ, "View cameras / live", "Suspect · Cameras"),
+    Permission(SuspectPerm.CAMERA_MANAGE, "Add / edit / delete cameras", "Suspect · Cameras"),
+    Permission(SuspectPerm.SETTINGS_MANAGE, "Manage suspect-search settings", "Suspect · Settings"),
 )
