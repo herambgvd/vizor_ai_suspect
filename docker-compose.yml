@@ -38,7 +38,7 @@ services:
   mediamtx:
     image: bluenviron/mediamtx:latest
     restart: unless-stopped
-    ports: ["8555:8554", "8890:8889", "8889:8888", "9998:9997"]
+    ports: ["8610:8554", "8612:8889", "8611:8888", "8613:9997"]
     volumes: ["./backend/mediamtx.yml:/mediamtx.yml"]
 
   qdrant:
