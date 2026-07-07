@@ -1,0 +1,103 @@
+# People Analytics — SHARED-INFRA mode. App services only; Postgres/Redis/Qdrant/RustFS/
+# MediaMTX come from the shared `vizor-infra` stack (run it first). This scenario
+# joins the external `vizor_shared` network and reaches those services by their
+# stable hostnames (vizor-postgres, vizor-redis, …) via .env.shared.
+#
+#   cd ../vizor-infra && docker compose up -d          # once per host
+#   cp .env.shared.example .env.shared                 # here, in this repo
+#   docker compose -f docker-compose.shared.yml --env-file .env.shared up -d --build
+#
+# Host ports stay unique per scenario so many UIs/APIs coexist on one box.
+name: suspect
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    env_file: .env.shared
+    ports: ["8015:8000"]
+    networks: [vizor_shared]
+    # GPU VISIBILITY (monitoring only): "utility" exposes NVML/nvidia-smi so the
+    # system-resources tile reports the NVIDIA GPU instead of "CPU host". No compute
+    # capability → the API never reserves GPU compute, it only reads stats.
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: "utility"
+    volumes:
+      - ./platform:/edge
+      - ./backend:/app
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu, utility]
+    # Create this scenario's DB on the shared server, migrate, then serve.
+    command: >
+      bash -c "python scripts/ensure_db.py &&
+               alembic upgrade head &&
+               uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+
+  worker:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    restart: unless-stopped
+    env_file: .env.shared
+    networks: [vizor_shared]
+    volumes: ["./platform:/edge", "./backend:/app"]
+    command: celery -A edge.tasks.app.celery_app worker -l info
+
+  beat:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    restart: unless-stopped
+    env_file: .env.shared
+    networks: [vizor_shared]
+    volumes: ["./platform:/edge", "./backend:/app"]
+    command: celery -A edge.tasks.app.celery_app beat -l info
+
+  # Live people-analytics supervisor. Off by default (profile "live") — needs real
+  # RTSP cameras. Enable with:
+  #   docker compose -f docker-compose.shared.yml --env-file .env.shared --profile live up -d streams
+  streams:
+    profiles: ["live"]
+    build: { context: ., dockerfile: backend/Dockerfile }
+    restart: unless-stopped
+    env_file: .env.shared
+    # GPU access so a camera's Decode="nvdec" can offload H.264/H.265 decode to the
+    # GPU's NVDEC engine (FFmpeg -hwaccel cuda). "video" is the capability that
+    # exposes the NVDEC/NVENC hardware; "compute,utility" round it out. Without this
+    # the nvdec setting is silently ignored and decode stays on the CPU.
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: "compute,video,utility"
+    networks: [vizor_shared]
+    volumes: ["./platform:/edge", "./backend:/app"]
+    command: python -m app.stream_supervisor
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu, video]
+
+  frontend:
+    build: { context: ./frontend, dockerfile: Dockerfile }
+    restart: unless-stopped
+    environment:
+      WATCHPACK_POLLING: "true"
+      # People backend is published on host :8005 (not the default :8000).
+      NEXT_PUBLIC_API_URL: "http://localhost:8015"
+    ports: ["3010:3000"]
+    networks: [vizor_shared]
+    depends_on: [backend]
+    volumes:
+      - ./frontend:/app
+      - ./platform/web:/app/web
+      - /app/node_modules
+
+networks:
+  vizor_shared:
+    external: true

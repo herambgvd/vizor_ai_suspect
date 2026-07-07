@@ -7,8 +7,8 @@ import { Icon } from "@iconify/react";
 import { api, apiError, fileUrl } from "@/web/api";
 
 import {
-  ACCESSORIES, AGE_BANDS, BOTTOM_TYPES, DEFAULT_BOTTOM_RGB, DEFAULT_TOP_RGB,
-  GENDERS, OBJECT_TYPES, PALETTE, TOP_TYPES,
+  ACCESSORIES, BOTTOM_TYPES, DEFAULT_BOTTOM_RGB, DEFAULT_TOP_RGB,
+  fmtTime, OBJECT_TYPES, PALETTE, TOP_TYPES,
 } from "./shared";
 
 // ── Person silhouette — click upper/lower to select; fill shows the chosen colour.
@@ -40,7 +40,7 @@ function Badge({ children, swatch }) {
 }
 
 const L = "block text-[10px] uppercase tracking-wider text-muted mb-1";
-const FIELD = "h-8 w-full rounded-md border border-card-border bg-hover/40 px-2.5 text-xs text-foreground outline-none";
+const FIELD = "h-8 w-full rounded-md border border-card-border bg-hover/40 px-2.5 text-xs text-foreground outline-none [color-scheme:dark]";
 
 export default function SearchTab() {
   const [file, setFile] = useState(null);
@@ -54,8 +54,6 @@ export default function SearchTab() {
   const [bottomType, setBottomType] = useState("any");
   const [bottomUseColor, setBottomUseColor] = useState(false);
   const [bottomRgb, setBottomRgb] = useState(DEFAULT_BOTTOM_RGB);
-  const [gender, setGender] = useState("any");
-  const [ageBand, setAgeBand] = useState("any");
   const [accessories, setAccessories] = useState(() => new Set());
 
   const [confidence, setConfidence] = useState(0.72);
@@ -68,6 +66,7 @@ export default function SearchTab() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [job, setJob] = useState(null);
+  const [detail, setDetail] = useState(null);   // result opened in the detail modal
 
   const cams = useQuery({ queryKey: ["suspect-cameras"], queryFn: () => api.get("/suspect/cameras").then((r) => r.data) });
   const cameras = cams.data || [];
@@ -81,9 +80,9 @@ export default function SearchTab() {
   const camIds = useMemo(() => Array.from(selectedCams).join(","), [selectedCams]);
 
   const hasAttr = useMemo(() => {
-    if (isPerson && (topType !== "any" || bottomType !== "any" || topUseColor || bottomUseColor || gender !== "any" || ageBand !== "any" || accessories.size > 0)) return true;
+    if (isPerson && (topType !== "any" || bottomType !== "any" || topUseColor || bottomUseColor || accessories.size > 0)) return true;
     return !!(camIds || from || to);
-  }, [isPerson, topType, bottomType, topUseColor, bottomUseColor, gender, ageBand, accessories, camIds, from, to]);
+  }, [isPerson, topType, bottomType, topUseColor, bottomUseColor, accessories, camIds, from, to]);
 
   const toggleAcc = (k) => setAccessories((p) => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const toggleCam = (id) => setSelectedCams((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -102,8 +101,6 @@ export default function SearchTab() {
       if (bottomType !== "any") f.append("bottom_type", bottomType);
       if (topUseColor) f.append("top_rgb", topRgb);
       if (bottomUseColor) f.append("bottom_rgb", bottomRgb);
-      if (gender !== "any") f.append("gender", gender);
-      if (ageBand !== "any") f.append("age_band", ageBand);
       if (accessories.size) f.append("accessories", Array.from(accessories).join(","));
     }
     return f;
@@ -112,7 +109,8 @@ export default function SearchTab() {
   async function submit(e) {
     e.preventDefault();
     setError("");
-    if (!file && !hasAttr) { setError("Set at least one attribute, camera or time filter — or upload a reference image."); return; }
+    // A plain search with no filters is valid — it returns the full event list
+    // (most-recent detections of the selected object type), like a normal event log.
     try {
       setLoading(true); setSearched(true);
       const r = await api.post("/suspect/search", buildForm());
@@ -137,7 +135,7 @@ export default function SearchTab() {
     setError("");
     try {
       const f = new FormData();
-      f.append("object_types", "person,bag");
+      f.append("object_types", "person,bag,suitcase");
       if (camIds) f.append("camera_ids", camIds);
       if (from) f.append("start_time", from);
       if (to) f.append("end_time", to);
@@ -150,7 +148,7 @@ export default function SearchTab() {
     setFile(null); setRegion("top"); setShowMore(false);
     setTopType("any"); setTopUseColor(false); setTopRgb(DEFAULT_TOP_RGB);
     setBottomType("any"); setBottomUseColor(false); setBottomRgb(DEFAULT_BOTTOM_RGB);
-    setGender("any"); setAgeBand("any"); setAccessories(new Set());
+    setAccessories(new Set());
     setConfidence(0.72); setSelectedCams(new Set()); setFrom(""); setTo("");
     setResults([]); setSearched(false); setError(""); setJob(null);
   }
@@ -172,7 +170,7 @@ export default function SearchTab() {
             </div>
           </div>
           {/* silhouette + palette */}
-          <div style={{ opacity: isPerson ? 1 : 0.45, pointerEvents: isPerson ? "auto" : "none" }}>
+          <div style={{ display: isPerson ? undefined : "none" }}>
             <div className="flex items-center justify-between mb-1">
               <span className={L}>Paint region</span>
               <div className="flex gap-1">{["top", "bottom"].map((r) => <button key={r} type="button" onClick={() => setRegion(r)} className={`rounded border px-2 py-0.5 text-[10px] uppercase tracking-wider transition ${chip(region === r)}`}>{r}</button>)}</div>
@@ -191,15 +189,13 @@ export default function SearchTab() {
               ))}
             </div>
           </div>
-          {/* garment/demographics */}
-          <div className="grid grid-cols-2 gap-1.5" style={{ opacity: isPerson ? 1 : 0.45, pointerEvents: isPerson ? "auto" : "none" }}>
+          {/* garment types */}
+          <div className="grid grid-cols-2 gap-1.5" style={{ display: isPerson ? undefined : "none" }}>
             <label><span className={L}>Top type</span><select className={FIELD} value={topType} onChange={(e) => setTopType(e.target.value)}>{TOP_TYPES.map((t) => <option key={t} value={t}>{t === "any" ? "Any" : t}</option>)}</select></label>
             <label><span className={L}>Bottom type</span><select className={FIELD} value={bottomType} onChange={(e) => setBottomType(e.target.value)}>{BOTTOM_TYPES.map((t) => <option key={t} value={t}>{t === "any" ? "Any" : t}</option>)}</select></label>
-            <label><span className={L}>Gender</span><select className={FIELD} value={gender} onChange={(e) => setGender(e.target.value)}>{GENDERS.map((g) => <option key={g} value={g}>{g === "any" ? "Any" : g}</option>)}</select></label>
-            <label><span className={L}>Age band</span><select className={FIELD} value={ageBand} onChange={(e) => setAgeBand(e.target.value)}>{AGE_BANDS.map((a) => <option key={a} value={a}>{a === "any" ? "Any" : a}</option>)}</select></label>
           </div>
           {/* accessories */}
-          <div style={{ opacity: isPerson ? 1 : 0.45, pointerEvents: isPerson ? "auto" : "none" }}>
+          <div style={{ display: isPerson ? undefined : "none" }}>
             <span className={L}>Accessories</span>
             <div className="flex flex-wrap gap-1.5">{ACCESSORIES.map((a) => <button key={a.key} type="button" onClick={() => toggleAcc(a.key)} className={`inline-flex h-7 items-center gap-1.5 rounded border px-2.5 text-[11px] transition ${chip(accessories.has(a.key))}`}><Icon icon={a.icon} className="text-sm" />{a.label}</button>)}</div>
           </div>
@@ -247,28 +243,26 @@ export default function SearchTab() {
           {loading ? (
             <div className="h-full flex flex-col items-center justify-center gap-3"><Icon icon="heroicons-outline:arrow-path" className="text-4xl animate-spin text-blue-400" /><div className="text-xs uppercase tracking-widest text-muted">Searching…</div></div>
           ) : !searched ? (
-            <div className="h-full flex flex-col items-center justify-center gap-3 text-center px-6"><Icon icon="heroicons-outline:magnifying-glass" className="text-6xl text-card-border" /><div className="text-sm uppercase tracking-widest text-muted">Build a suspect on the left and press Search</div><div className="text-xs max-w-md text-muted">Match by garment type &amp; colour, gender, age, accessories, cameras and time — no reference photo required.</div></div>
+            <div className="h-full flex flex-col items-center justify-center gap-3 text-center px-6"><Icon icon="heroicons-outline:magnifying-glass" className="text-6xl text-card-border" /><div className="text-sm uppercase tracking-widest text-muted">Press Search to browse events</div><div className="text-xs max-w-md text-muted">Search with no filters to list every recent event, or build a suspect — garment type &amp; colour, accessories, cameras and time — to narrow it down.</div></div>
           ) : results.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center gap-3 text-center"><Icon icon="heroicons-outline:video-camera" className="text-5xl text-card-border" /><div className="text-xs uppercase tracking-widest text-muted">No matches found</div><div className="text-xs text-muted">Try widening the colour, time range or confidence — or index the archive.</div></div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
               {results.map((r) => (
-                <article key={r.id} className="rounded-lg border border-card-border bg-hover/40 p-3 space-y-3">
-                  <div className="aspect-[4/3] rounded-md border border-card-border bg-black/40 overflow-hidden flex items-center justify-center">{r.thumbnail_url ? <img src={fileUrl(r.thumbnail_url)} alt="" className="h-full w-full object-cover" /> : <Icon icon="heroicons-outline:user" className="text-2xl text-muted" />}</div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0"><div className="text-xs text-foreground truncate">{r.camera_name || "Camera"}</div><div className="text-[11px] text-muted truncate">{r.timestamp || "—"}</div></div>
-                    <span className="rounded px-2 py-1 text-[11px] shrink-0 border border-foreground/40 bg-hover text-foreground">{r.confidence != null ? `${Math.round(r.confidence * 100)}%` : "—"}</span>
+                <article key={r.id} className="rounded-lg border border-card-border bg-hover/40 p-2 space-y-2">
+                  <button type="button" onClick={() => setDetail(r)} title="View detail" className="block w-full aspect-[3/4] rounded-md border border-card-border bg-black/40 overflow-hidden flex items-center justify-center cursor-pointer group">{r.thumbnail_url ? <img src={fileUrl(r.thumbnail_url)} alt="" className="h-full w-full object-cover transition group-hover:scale-105" /> : <Icon icon="heroicons-outline:user" className="text-2xl text-muted" />}</button>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="min-w-0"><div className="text-[11px] text-foreground truncate">{r.camera_name || "Camera"}</div><div className="text-[10px] text-muted truncate">{fmtTime(r.timestamp)}</div></div>
+                    <span className="rounded px-1.5 py-0.5 text-[10px] shrink-0 border border-foreground/40 bg-hover text-foreground tabular-nums">{r.confidence != null ? `${Math.round(r.confidence * 100)}%` : "—"}</span>
                   </div>
                   <div className="flex flex-wrap gap-1">
                     <Badge>{r.object_type}</Badge>
                     {(r.top_type || r.top_hex) && <Badge swatch={r.top_hex || undefined}>{r.top_type || "top"}</Badge>}
                     {(r.bottom_type || r.bottom_hex) && <Badge swatch={r.bottom_hex || undefined}>{r.bottom_type || "bottom"}</Badge>}
                     {r.dominant_hex && <Badge swatch={r.dominant_hex}>colour</Badge>}
-                    {r.gender && <Badge>{r.gender}</Badge>}
-                    {r.age_band && <Badge>{r.age_band}</Badge>}
                     {(r.accessories || []).map((a) => <Badge key={a}>{a}</Badge>)}
                   </div>
-                  <button type="button" onClick={() => findSimilar(r)} className="w-full rounded-md px-3 py-2 text-xs font-semibold bg-foreground text-background">Find similar</button>
+                  <button type="button" onClick={() => findSimilar(r)} className="w-full rounded-md px-2 py-1.5 text-[11px] font-semibold bg-foreground text-background">Find similar</button>
                 </article>
               ))}
             </div>
@@ -287,13 +281,11 @@ export default function SearchTab() {
               {isPerson && topUseColor && <Badge swatch={topRgb}>top colour</Badge>}
               {isPerson && bottomType !== "any" && <Badge>bottom: {bottomType}</Badge>}
               {isPerson && bottomUseColor && <Badge swatch={bottomRgb}>bottom colour</Badge>}
-              {isPerson && gender !== "any" && <Badge>{gender}</Badge>}
-              {isPerson && ageBand !== "any" && <Badge>age {ageBand}</Badge>}
               {isPerson && Array.from(accessories).map((a) => <Badge key={a}>{a}</Badge>)}
               {(from || to) && <Badge>time range</Badge>}
               {selectedCams.size > 0 && <Badge>{selectedCams.size} cam</Badge>}
               {file && <Badge>reference image</Badge>}
-              {!hasAttr && !file && <span className="text-xs text-muted">No filters set — choose attributes, cameras or a time range.</span>}
+              {!hasAttr && !file && <span className="text-xs text-muted">No filters — Search returns all recent {objectType} events. Add attributes, cameras or a time range to narrow it.</span>}
             </div>
           </div>
           <div className="rounded-lg border border-card-border bg-hover/40 p-3">
@@ -319,6 +311,47 @@ export default function SearchTab() {
           {job && <div className="text-[10px] uppercase tracking-wider text-muted">{job.status} · {Math.round((job.progress || 0) * 100)}%{job.message ? ` · ${job.message}` : ""}</div>}
         </div>
       </aside>
+
+      {/* ══ DETAIL MODAL ══ */}
+      {detail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setDetail(null)}>
+          <div className="w-full max-w-3xl max-h-[90vh] overflow-hidden rounded-xl border border-card-border bg-card flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="px-4 py-2.5 border-b border-card-border flex items-center justify-between gap-3 shrink-0">
+              <span className="text-xs font-semibold uppercase tracking-widest text-foreground capitalize">{detail.object_type || "Detection"} detail</span>
+              <button type="button" onClick={() => setDetail(null)} className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-card-border bg-hover/40 text-muted hover:text-foreground"><Icon icon="heroicons-outline:x-mark" /></button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 sm:grid-cols-[1fr_260px] gap-0">
+              <div className="bg-black/50 flex items-center justify-center p-3 min-h-[300px]">
+                {(detail.snapshot_url || detail.thumbnail_url)
+                  ? <img src={fileUrl(detail.snapshot_url || detail.thumbnail_url)} alt="" className="max-h-[70vh] w-auto object-contain rounded-md" />
+                  : <Icon icon="heroicons-outline:user" className="text-6xl text-muted" />}
+              </div>
+              <div className="p-4 space-y-4 border-l border-card-border">
+                <div>
+                  <div className={L}>Camera</div>
+                  <div className="text-sm text-foreground">{detail.camera_name || "—"}</div>
+                  <div className="text-[11px] text-muted mt-0.5">{detail.timestamp || "—"}</div>
+                </div>
+                <div>
+                  <div className={L}>Confidence</div>
+                  <div className="text-sm text-foreground tabular-nums">{detail.confidence != null ? `${Math.round(detail.confidence * 100)}%` : "—"}</div>
+                </div>
+                <div>
+                  <div className={L}>Attributes</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Badge>{detail.object_type}</Badge>
+                    {(detail.top_type || detail.top_hex) && <Badge swatch={detail.top_hex || undefined}>{detail.top_type || "top"}</Badge>}
+                    {(detail.bottom_type || detail.bottom_hex) && <Badge swatch={detail.bottom_hex || undefined}>{detail.bottom_type || "bottom"}</Badge>}
+                    {detail.dominant_hex && <Badge swatch={detail.dominant_hex}>colour</Badge>}
+                    {(detail.accessories || []).map((a) => <Badge key={a}>{a}</Badge>)}
+                  </div>
+                </div>
+                <button type="button" onClick={() => { const r = detail; setDetail(null); findSimilar(r); }} className="w-full rounded-md px-3 py-2 text-xs font-semibold bg-foreground text-background inline-flex items-center justify-center gap-2"><Icon icon="heroicons-outline:sparkles" />Find similar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

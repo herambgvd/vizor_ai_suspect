@@ -6,19 +6,26 @@ export const CAM_HWACCEL = [
   { value: "nvdec", label: "NVDEC (GPU)" },
 ];
 
+// Max width frames are downscaled to for analysis (0 = native). Values are strings
+// so they bind cleanly to a <select>; the caller converts back to Number on save.
+export const CAM_ANALYZE_RES = [
+  { value: "0", label: "Native (full resolution)" },
+  { value: "1920", label: "1080p (1920 wide) — recommended" },
+  { value: "1280", label: "720p (1280 wide) — lowest CPU" },
+  { value: "960", label: "960 wide — very low CPU" },
+];
+
 // Search vocabularies — mirror the backend attribute enums.
 export const OBJECT_TYPES = [
   { key: "person", label: "Person" },
   { key: "bag", label: "Bag" },
+  { key: "suitcase", label: "Suitcase" },
 ];
 export const TOP_TYPES = ["any", "shirt", "top", "sweater", "jacket", "coat", "dress"];
 export const BOTTOM_TYPES = ["any", "pants", "shorts", "skirt"];
-export const GENDERS = ["any", "male", "female"];
-export const AGE_BANDS = ["any", "0-2", "3-9", "10-19", "20-29", "30-39", "40-49", "50-59", "60-69", "70+"];
 export const ACCESSORIES = [
   { key: "bag", label: "Bag", icon: "heroicons-outline:shopping-bag" },
   { key: "hat", label: "Hat", icon: "heroicons-outline:academic-cap" },
-  { key: "glasses", label: "Glasses", icon: "heroicons-outline:eye" },
 ];
 
 // Quick clothing-colour palette the operator paints the silhouette with.

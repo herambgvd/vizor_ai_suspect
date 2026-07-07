@@ -1,9 +1,9 @@
 // Suspect-Search portal navigation. Scenario UI lives in this app's own views/.
 export const menuItems = [
   { title: "Dashboard", icon: "heroicons-outline:home", link: "/" },
-  { title: "Search", icon: "heroicons-outline:magnifying-glass", link: "/search", perm: "suspect.search" },
   { title: "Cameras", icon: "heroicons-outline:video-camera", link: "/cameras", perm: "suspect.camera.read" },
   { title: "Live", icon: "heroicons-outline:signal", link: "/live", perm: "suspect.camera.read" },
+  { title: "Search", icon: "heroicons-outline:magnifying-glass", link: "/search", perm: "suspect.search" },
   { title: "Audit", icon: "heroicons-outline:clipboard-document-list", link: "/audit", perm: "audit.read" },
   {
     title: "Settings",
