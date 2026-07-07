@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Icon } from "@iconify/react";
 
 import { api, apiError, fileUrl } from "@/web/api";
+import { Select } from "@/web/kit";
 
 import {
   ACCESSORIES, BOTTOM_TYPES, DEFAULT_BOTTOM_RGB, DEFAULT_TOP_RGB,
@@ -40,7 +41,7 @@ function Badge({ children, swatch }) {
 }
 
 const L = "block text-[10px] uppercase tracking-wider text-muted mb-1";
-const FIELD = "h-8 w-full rounded-md border border-card-border bg-hover/40 px-2.5 text-xs text-foreground outline-none [color-scheme:dark]";
+const FIELD = "h-8 w-full rounded-md border border-card-border bg-hover/40 px-2.5 text-xs text-foreground outline-none transition focus:border-foreground/30 focus:bg-hover";
 
 export default function SearchTab() {
   const [file, setFile] = useState(null);
@@ -56,7 +57,7 @@ export default function SearchTab() {
   const [bottomRgb, setBottomRgb] = useState(DEFAULT_BOTTOM_RGB);
   const [accessories, setAccessories] = useState(() => new Set());
 
-  const [confidence, setConfidence] = useState(0.72);
+  const [confidence, setConfidence] = useState(72);   // whole-number percent (0–100)
   const [selectedCams, setSelectedCams] = useState(() => new Set());
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -92,7 +93,7 @@ export default function SearchTab() {
     const f = new FormData();
     if (file) f.append("reference", file);
     f.append("object_type", objectType);
-    f.append("min_confidence", String(confidence));
+    f.append("min_confidence", String((Number(confidence) || 0) / 100));
     if (camIds) f.append("camera_ids", camIds);
     if (from) f.append("start_time", from);
     if (to) f.append("end_time", to);
@@ -124,7 +125,7 @@ export default function SearchTab() {
       setLoading(true); setSearched(true);
       const f = new FormData();
       f.append("object_type", res.object_type || objectType);
-      f.append("min_confidence", String(confidence));
+      f.append("min_confidence", String((Number(confidence) || 0) / 100));
       if (camIds) f.append("camera_ids", camIds);
       const r = await api.post(`/suspect/results/${res.id}/search-similar`, f);
       setResults(r.data.items || []);
@@ -149,7 +150,7 @@ export default function SearchTab() {
     setTopType("any"); setTopUseColor(false); setTopRgb(DEFAULT_TOP_RGB);
     setBottomType("any"); setBottomUseColor(false); setBottomRgb(DEFAULT_BOTTOM_RGB);
     setAccessories(new Set());
-    setConfidence(0.72); setSelectedCams(new Set()); setFrom(""); setTo("");
+    setConfidence(72); setSelectedCams(new Set()); setFrom(""); setTo("");
     setResults([]); setSearched(false); setError(""); setJob(null);
   }
 
@@ -191,13 +192,30 @@ export default function SearchTab() {
           </div>
           {/* garment types */}
           <div className="grid grid-cols-2 gap-1.5" style={{ display: isPerson ? undefined : "none" }}>
-            <label><span className={L}>Top type</span><select className={FIELD} value={topType} onChange={(e) => setTopType(e.target.value)}>{TOP_TYPES.map((t) => <option key={t} value={t}>{t === "any" ? "Any" : t}</option>)}</select></label>
-            <label><span className={L}>Bottom type</span><select className={FIELD} value={bottomType} onChange={(e) => setBottomType(e.target.value)}>{BOTTOM_TYPES.map((t) => <option key={t} value={t}>{t === "any" ? "Any" : t}</option>)}</select></label>
+            <div><span className={L}>Top type</span><Select options={TOP_TYPES.map((t) => ({ value: t, label: t === "any" ? "Any" : t[0].toUpperCase() + t.slice(1) }))} value={topType} onChange={(e) => setTopType(e.target.value)} /></div>
+            <div><span className={L}>Bottom type</span><Select options={BOTTOM_TYPES.map((t) => ({ value: t, label: t === "any" ? "Any" : t[0].toUpperCase() + t.slice(1) }))} value={bottomType} onChange={(e) => setBottomType(e.target.value)} /></div>
           </div>
           {/* accessories */}
           <div style={{ display: isPerson ? undefined : "none" }}>
             <span className={L}>Accessories</span>
             <div className="flex flex-wrap gap-1.5">{ACCESSORIES.map((a) => <button key={a.key} type="button" onClick={() => toggleAcc(a.key)} className={`inline-flex h-7 items-center gap-1.5 rounded border px-2.5 text-[11px] transition ${chip(accessories.has(a.key))}`}><Icon icon={a.icon} className="text-sm" />{a.label}</button>)}</div>
+          </div>
+          {/* min confidence — always visible (a required search control, not a "more filter") */}
+          <div>
+            <span className={L}>Min confidence</span>
+            <div className="relative">
+              <input
+                className={`${FIELD} pr-7`}
+                type="number" min="0" max="100" step="1" inputMode="numeric"
+                value={confidence}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setConfidence(v === "" ? "" : Math.max(0, Math.min(100, Math.round(Number(v)))));
+                }}
+                onBlur={(e) => { if (e.target.value === "") setConfidence(0); }}
+              />
+              <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-muted pointer-events-none">%</span>
+            </div>
           </div>
           {/* more filters */}
           <button type="button" onClick={() => setShowMore((v) => !v)} className="w-full flex items-center justify-between rounded-md border border-card-border bg-hover/40 px-2.5 h-8 text-[10px] uppercase tracking-widest text-muted">
@@ -222,7 +240,6 @@ export default function SearchTab() {
             <div className="grid grid-cols-2 gap-2">
               <label><span className={L}>From</span><input className={FIELD} type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
               <label><span className={L}>To</span><input className={FIELD} type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} /></label>
-              <label className="col-span-2"><span className={L}>Min confidence</span><input className={FIELD} type="number" min="0" max="1" step="0.01" value={confidence} onChange={(e) => setConfidence(e.target.value)} /></label>
             </div>
           </div>
           {error && <div className="rounded-md border border-red-500/40 bg-red-500/10 p-2 text-[11px] text-red-400">{error}</div>}
