@@ -199,3 +199,22 @@ def garment_distance(a: list, b: list, bottom_weight: float = 1.0) -> float:
         return top + bottom_weight * bottom
     # Object / partial feature: nothing garment-specific → dominant-colour distance.
     return vec_distance(a, b)
+
+
+def garment_match(a: list, b: list, threshold: float = COLOR_MATCH_THRESHOLD) -> bool:
+    """True when two garment feature vectors are the SAME outfit: BOTH the top-wear
+    and the bottom-wear Lab colours are within ``threshold`` of each other. This is
+    the gate behind "find similar" — it returns only genuinely matching outfits
+    rather than the whole archive ranked by closeness. Falls back to the dominant
+    colour for objects (bag/suitcase)."""
+    if not a or not b:
+        return False
+    if len(a) >= 6 and len(b) >= 6:
+        top = float(np.linalg.norm(np.asarray(a[0:3], dtype=np.float64) - np.asarray(b[0:3], dtype=np.float64)))
+        bottom = float(np.linalg.norm(np.asarray(a[3:6], dtype=np.float64) - np.asarray(b[3:6], dtype=np.float64)))
+        return top <= threshold and bottom <= threshold
+    n = min(len(a), len(b))
+    if n < 3:
+        return False
+    dom = float(np.linalg.norm(np.asarray(a[:3], dtype=np.float64) - np.asarray(b[:3], dtype=np.float64)))
+    return dom <= threshold

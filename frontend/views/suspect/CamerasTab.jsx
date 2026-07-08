@@ -191,7 +191,7 @@ function CameraConfigPanel({ camera, qc, onDeleted }) {
       </div>
 
       <div className="p-4 grid grid-cols-1 xl:grid-cols-2 gap-x-6 gap-y-5 flex-1 overflow-y-auto">
-        {/* left inner column: source + indexing */}
+        {/* left inner column: all settings */}
         <div className="space-y-5">
           <section className="space-y-3">
             <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">Source</h4>
@@ -204,10 +204,7 @@ function CameraConfigPanel({ camera, qc, onDeleted }) {
             <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">Indexing</h4>
             <ToggleRow title="Index this camera" desc="Detect people and objects, and add their attributes to the search archive." checked={draft.index_enabled} onChange={(v) => { set("index_enabled", v); toggleIndex.mutate(v); }} />
           </section>
-        </div>
 
-        {/* right inner column: detection + stream */}
-        <div className="space-y-5">
           <section className="space-y-3">
             <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">Detection quality</h4>
             <Input label="Detection confidence" type="number" step="0.05" min="0.1" max="0.9" value={draft.person_conf} onChange={(e) => set("person_conf", e.target.value)}
@@ -228,15 +225,18 @@ function CameraConfigPanel({ camera, qc, onDeleted }) {
             </p>
           </section>
 
-          <section className="space-y-2">
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">Region of interest</h4>
-            <RoiEditor value={draft.roi} onChange={(v) => set("roi", v)} bg={camera.snapshot_url ? fileUrl(camera.snapshot_url) : null} />
-          </section>
-
           <div className="flex items-center justify-between rounded-md border border-card-border px-3 py-2.5">
             <div><span className="text-sm font-medium text-foreground">Camera enabled</span><div className="text-xs text-muted">Disable to stop streaming without deleting.</div></div>
             <Toggle checked={draft.enabled} onChange={(v) => set("enabled", v)} />
           </div>
+        </div>
+
+        {/* right inner column: ROI on the reference frame (pinned to the top) */}
+        <div className="space-y-4">
+          <section className="space-y-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">Region of interest</h4>
+            <RoiEditor value={draft.roi} onChange={(v) => set("roi", v)} bg={camera.snapshot_url ? fileUrl(camera.snapshot_url) : null} />
+          </section>
 
           {willRestart && (
             <div className="flex items-start gap-2 rounded-md bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">

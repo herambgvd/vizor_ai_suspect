@@ -14,6 +14,7 @@ parser on it and RANK the candidates by colour-feature similarity to the referen
 from __future__ import annotations
 
 import datetime as dt
+import os
 import uuid
 
 from fastapi import APIRouter, Depends, Form, UploadFile
@@ -39,6 +40,11 @@ router = APIRouter(prefix="/suspect", tags=["suspect-search"])
 # max results handed back to the UI.
 _CANDIDATE_LIMIT = 800
 _RESULT_LIMIT = 200
+
+# Max per-garment Lab distance for a "find similar" match: BOTH top-wear and bottom-wear
+# must be within this of the seed for a candidate to count as the same outfit. Lower =
+# stricter (fewer, tighter matches); raise if lighting variation splits a real match.
+_SIMILAR_THRESHOLD = float(os.getenv("SUS_SIMILAR_THRESHOLD", "32"))
 
 
 def _csv(v: str | None) -> list[str]:
@@ -194,12 +200,17 @@ async def search_similar(
         camera_ids=_csv(camera_ids), start_time="", end_time="",
     )
     seed_vec = seed.color_vec or []
-    # Rank by GARMENT colour — the seed's detected top-wear + bottom-wear colour —
-    # not the whole-body dominant colour. This is the "match this person's outfit"
-    # nearest-neighbour that drives nested search.
+    # "Find similar" must return only the SAME outfit, not the whole archive ranked by
+    # closeness. So we FILTER to candidates whose top-wear AND bottom-wear both match
+    # the seed's garment colours (within _SIMILAR_THRESHOLD Lab units), then rank those
+    # by garment distance. Result: this person's other sightings + others dressed the
+    # same, not every event.
+    matches = [
+        r for r in rows
+        if r.id != detection_id and colormod.garment_match(r.color_vec or [], seed_vec, _SIMILAR_THRESHOLD)
+    ]
     ranked = sorted(
-        (r for r in rows if r.id != detection_id),
-        key=lambda r: colormod.garment_distance(r.color_vec or [], seed_vec),
+        matches, key=lambda r: colormod.garment_distance(r.color_vec or [], seed_vec),
     )[:_RESULT_LIMIT]
     storage = get_storage()
     items = [await _item(r, storage) for r in ranked]

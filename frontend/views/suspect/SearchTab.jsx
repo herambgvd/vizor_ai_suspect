@@ -266,20 +266,32 @@ export default function SearchTab() {
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
               {results.map((r) => (
-                <article key={r.id} className="rounded-lg border border-card-border bg-hover/40 p-2 space-y-2">
-                  <button type="button" onClick={() => setDetail(r)} title="View detail" className="block w-full aspect-[3/4] rounded-md border border-card-border bg-black/40 overflow-hidden flex items-center justify-center cursor-pointer group">{r.thumbnail_url ? <img src={fileUrl(r.thumbnail_url)} alt="" className="h-full w-full object-cover transition group-hover:scale-105" /> : <Icon icon="heroicons-outline:user" className="text-2xl text-muted" />}</button>
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="min-w-0"><div className="text-[11px] text-foreground truncate">{r.camera_name || "Camera"}</div><div className="text-[10px] text-muted truncate">{fmtTime(r.timestamp)}</div></div>
-                    <span className="rounded px-1.5 py-0.5 text-[10px] shrink-0 border border-foreground/40 bg-hover text-foreground tabular-nums">{r.confidence != null ? `${Math.round(r.confidence * 100)}%` : "—"}</span>
+                <article key={r.id} className="group rounded-lg border border-card-border bg-card overflow-hidden hover:border-foreground/25 transition">
+                  <div className="relative aspect-[4/5]">
+                    <button type="button" onClick={() => setDetail(r)} title="View detail" className="block h-full w-full bg-black/40 overflow-hidden flex items-center justify-center cursor-pointer">
+                      {r.thumbnail_url ? <img src={fileUrl(r.thumbnail_url)} alt="" className="h-full w-full object-cover transition group-hover:scale-[1.03]" /> : <Icon icon="heroicons-outline:user" className="text-2xl text-muted" />}
+                    </button>
+                    {/* object type — top-left */}
+                    <span className="absolute top-1.5 left-1.5 rounded bg-black/55 backdrop-blur-sm px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wider text-white/90 capitalize">{r.object_type}</span>
+                    {/* confidence — top-right */}
+                    <span className="absolute top-1.5 right-1.5 rounded bg-black/55 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums">{r.confidence != null ? `${Math.round(r.confidence * 100)}%` : "—"}</span>
+                    {/* camera + time + garment-colour dots + accessories — bottom gradient */}
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-2 pb-1.5 pt-6 pointer-events-none">
+                      <div className="flex items-center gap-1.5">
+                        <span className="min-w-0 flex-1"><span className="block text-[11px] font-medium text-white truncate">{r.camera_name || "Camera"}</span><span className="block text-[9px] text-white/70 truncate">{fmtTime(r.timestamp)}</span></span>
+                        <span className="flex items-center gap-1 shrink-0">
+                          {r.top_hex && <span className="h-3 w-3 rounded-full border border-white/40 shadow" style={{ backgroundColor: r.top_hex }} title="top" />}
+                          {r.bottom_hex && <span className="h-3 w-3 rounded-full border border-white/40 shadow" style={{ backgroundColor: r.bottom_hex }} title="bottom" />}
+                          {!r.top_hex && !r.bottom_hex && r.dominant_hex && <span className="h-3 w-3 rounded-full border border-white/40 shadow" style={{ backgroundColor: r.dominant_hex }} title="colour" />}
+                          {(r.accessories || []).includes("bag") && <Icon icon="heroicons-solid:shopping-bag" className="text-white/85 text-[11px]" title="bag" />}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-1">
-                    <Badge>{r.object_type}</Badge>
-                    {(r.top_type || r.top_hex) && <Badge swatch={r.top_hex || undefined}>{r.top_type || "top"}</Badge>}
-                    {(r.bottom_type || r.bottom_hex) && <Badge swatch={r.bottom_hex || undefined}>{r.bottom_type || "bottom"}</Badge>}
-                    {r.dominant_hex && <Badge swatch={r.dominant_hex}>colour</Badge>}
-                    {(r.accessories || []).map((a) => <Badge key={a}>{a}</Badge>)}
-                  </div>
-                  <button type="button" onClick={() => findSimilar(r)} className="w-full rounded-md px-2 py-1.5 text-[11px] font-semibold bg-foreground text-background">Find similar</button>
+                  {/* action */}
+                  <button type="button" onClick={() => findSimilar(r)} className="w-full px-2 py-1.5 text-[11px] font-semibold text-muted hover:text-background hover:bg-foreground transition flex items-center justify-center gap-1.5 border-t border-card-border">
+                    <Icon icon="heroicons-outline:sparkles" className="text-xs" />Find similar
+                  </button>
                 </article>
               ))}
             </div>
