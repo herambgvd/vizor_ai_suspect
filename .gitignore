@@ -5,7 +5,16 @@ __pycache__/
 # node / next
 node_modules/
 .next/
-# secrets + runtime data
+# secrets + runtime data — NEVER commit (generated per-install, contain live keys)
 .env
+.env.prod
+.env.shared
+.env.*.local
+deploy/certs/
 backend/data/
 celerybeat-schedule*
+
+# model weights — too large for git (>100MB) and built/downloaded at deploy time.
+# Only the Triton config.pbtxt files are tracked; the 1/model.* blobs are not.
+*.onnx
+*.plan
