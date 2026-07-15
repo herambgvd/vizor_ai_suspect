@@ -2,6 +2,10 @@
    Switching themes is just a shift of these variables — components read them via
    Tailwind semantic colors (bg-background, text-foreground, bg-card, border-card-border, …). */
 :root {
+  /* Tell the browser which scheme to paint native controls (date/time pickers,
+     number spinners, the <select> popup, scrollbars) so they match the app theme
+     instead of always defaulting to light. */
+  color-scheme: light;
   --background: #ffffff;
   --foreground: #000000;
   --card: #ffffff;
@@ -12,6 +16,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --background: #000000;
   --foreground: #ededed;
   --card: #0a0a0a;
@@ -19,6 +24,35 @@
   --muted: #a1a1a1;
   --hover: #171717;
   --field-border: #2a2a2a;
+}
+
+/* ── Scrollbars ────────────────────────────────────────────────────────────
+   Thin, theme-aware and unobtrusive — applied everywhere content overflows
+   (filter panels, results grids, modals, tables). Replaces the chunky default
+   OS scrollbar with a slim rounded thumb that uses the theme tokens, so it reads
+   as part of the UI in both light and dark. */
+* {
+  scrollbar-width: thin;                                /* Firefox */
+  scrollbar-color: var(--card-border) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: var(--card-border);
+  border-radius: 999px;
+  /* Transparent border + content-box clip makes the visible thumb slimmer (~6px)
+     with breathing room on both sides. */
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--muted);
 }
 
 /* Modal / dropdown entrance animations */

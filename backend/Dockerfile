@@ -14,6 +14,11 @@ RUN apt-get update \
 COPY platform /edge
 RUN pip install --no-cache-dir -e "/edge[messaging,tasks,reports,system,storage,runtime,vector]"
 
+# GPU monitoring (NVML): lets GET /api/system/resources report NVIDIA GPU stats when
+# the container is given GPU visibility (see NVIDIA_* env + device reservation in
+# compose). Pure-python; reports "no GPUs" on a CPU-only host, never crashes.
+RUN pip install --no-cache-dir nvidia-ml-py
+
 COPY backend/pyproject.toml ./
 COPY backend/app ./app
 COPY backend/migrations ./migrations

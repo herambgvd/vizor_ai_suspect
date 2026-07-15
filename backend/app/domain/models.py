@@ -1,12 +1,16 @@
 """Suspect-Search domain ORM models.
 
-- Camera:        video sources indexed + searched.
-- SearchResult:  a candidate crop (person/bag) with extracted appearance attributes
-                 + its ReID embedding point in Qdrant; the rows the search reads/filters.
-- SuspectJob:    background archive-indexing job (searches are synchronous).
-- SuspectSettings: singleton feature config (public dashboard + ingest API).
+A forensic person/object search tool. The live worker detects people + bags +
+suitcases on every enabled camera (shared YOLO26 COCO detector), extracts
+appearance attributes (clothes type + colour via the SegFormer clothes parser,
+dominant colour for bags) and stores every deduped sighting as a
+:class:`Detection` row with a crop + full-frame snapshot. The search API filters
+and colour-ranks those rows.
 
-All portable types (Uuid/JSON/String) so the same models run on Postgres and SQLite.
+Cameras reuse the proven stream plumbing (NVDEC/scale_cuda decode, offline
+watchdog, per-camera restart) ported from the People-Analytics supervisor. All
+portable SQLAlchemy types so the same models run on Postgres and SQLite. Tables
+are prefixed ``sus_``.
 """
 
 from __future__ import annotations
@@ -21,9 +25,15 @@ from edge.db.base import Base
 
 
 class Camera(Base):
-    """A video source that gets indexed for suspect search (and shown on the wall)."""
+    """An RTSP camera indexed by the suspect-search worker.
 
-    __tablename__ = "suspect_cameras"
+    Stream columns (fps / hw_accel / analyze_width / status) are ported verbatim
+    from the People supervisor so the shared RTSPReader + supervisor behave
+    identically. ``index_enabled`` is the master toggle: detection + indexing only
+    run on a camera that is both ``enabled`` and ``index_enabled``.
+    """
+
+    __tablename__ = "sus_cameras"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String, nullable=False, index=True)
@@ -31,72 +41,69 @@ class Camera(Base):
     location: Mapped[str | None] = mapped_column(String, nullable=True)
     zone: Mapped[str | None] = mapped_column(String, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    # none | nvdec — hardware decode selection for the archive indexer.
+
+    # Master detection/indexing toggle — off pauses indexing without deleting.
+    index_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    # Person/object detector confidence floor.
+    person_conf: Mapped[float] = mapped_column(Float, nullable=False, default=0.4)
+
+    # Stream (ported from FRS/People — NVDEC + GPU downscale support).
+    fps: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     hw_accel: Mapped[str] = mapped_column(String, nullable=False, default="none")
-    # online | offline | error — maintained by the indexer's health check.
+    analyze_width: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Region(s) of interest — polygon(s) of [[x,y],...] in 0..1 coords. Detections
+    # whose foot point falls OUTSIDE every ROI are ignored (not indexed). Empty =
+    # the whole frame is indexed.
+    roi: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+
+    # Health (maintained by the supervisor's offline watchdog).
     status: Mapped[str] = mapped_column(String, nullable=False, default="offline", index=True)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String, nullable=True)
     snapshot_key: Mapped[str | None] = mapped_column(String, nullable=True)
-    attributes: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
 
-class SearchResult(Base):
-    """A candidate detection (person/bag) with appearance attributes + a thumbnail.
+class Detection(Base):
+    """A single deduped sighting of a person / bag / suitcase.
 
-    Written by the archive indexer (YOLO detect -> ReID embed -> attribute extract ->
-    Qdrant point keyed by this id). The search API filters / vector-ranks these rows.
+    Written by the live worker (YOLO26 detect → ByteTrack dedup → clothes parse /
+    dominant colour → persist). One row per (track, ~time) with the object crop, a
+    full-frame snapshot and the extracted appearance attributes. ``attributes``
+    holds the human-readable appearance (garment type + colour name/hex,
+    accessories); ``color_vec`` holds the numeric Lab colour feature the
+    find-similar / colour-rank search compares.
     """
 
-    __tablename__ = "suspect_results"
+    __tablename__ = "sus_detections"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     camera_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
     camera_name: Mapped[str | None] = mapped_column(String, nullable=True)
-    object_type: Mapped[str] = mapped_column(String, nullable=False, default="person", index=True)  # person | bag
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
-    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
-    # appearance attributes
-    top_type: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
-    top_hex: Mapped[str | None] = mapped_column(String, nullable=True)
-    bottom_type: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
-    bottom_hex: Mapped[str | None] = mapped_column(String, nullable=True)
-    dominant_hex: Mapped[str | None] = mapped_column(String, nullable=True)
-    gender: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
-    age_band: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
-    accessories: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # person | bag | suitcase
+    object_type: Mapped[str] = mapped_column(String, nullable=False, default="person", index=True)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    triggered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    # Native-pixel box normalised 0..1 w.r.t. the analysis frame: [x1, y1, x2, y2].
     bbox: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
-    thumb_key: Mapped[str | None] = mapped_column(String, nullable=True)
-    recording_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    offset_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    detection_mode: Mapped[str | None] = mapped_column(String, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-
-
-class SuspectJob(Base):
-    """A background job (archive indexing). Searches are synchronous; only indexing polls."""
-
-    __tablename__ = "suspect_jobs"
-
-    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    job_type: Mapped[str] = mapped_column(String, nullable=False, default="index")  # index
-    status: Mapped[str] = mapped_column(String, nullable=False, default="queued")   # queued|running|completed|failed|cancelled
-    progress: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    message: Mapped[str | None] = mapped_column(String, nullable=True)
-    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
-
-
-class SuspectSettings(Base):
-    """Singleton feature config (row id='singleton')."""
-
-    __tablename__ = "suspect_settings"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default="singleton")
-    public_dashboard_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    ingest_api_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    ingest_api_key: Mapped[str | None] = mapped_column(String, nullable=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    # Full-frame snapshot + the object/person crop (storage keys).
+    snapshot_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    crop_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    # person → {top_type, top_hex, top_name, bottom_type, bottom_hex, bottom_name,
+    #           dominant_hex, accessories:[...]}
+    # object → {dominant_hex, color_name}
+    attributes: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # Small colour feature for similar-search: person → [topLab(3), bottomLab(3),
+    # domLab(3)]; object → [domLab(3)]. Lab components.
+    color_vec: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

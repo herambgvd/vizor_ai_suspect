@@ -1,10 +1,14 @@
-"""suspect domain — cameras, search results, jobs, settings.
+"""suspect-search domain — cameras + detections
 
 Revision ID: 0004_suspect_domain
 Revises: 0003_email_templates
-"""
+Create Date: 2026-07-07
 
-from __future__ import annotations
+Creates the suspect-search domain tables: ``sus_cameras`` (RTSP sources indexed for
+search) and ``sus_detections`` (deduped person/bag/suitcase sightings with appearance
+attributes + colour features). Uses metadata.create_all(checkfirst) so only the new
+tables are created (the edge base tables already exist).
+"""
 
 from alembic import op
 
@@ -15,17 +19,18 @@ depends_on = None
 
 
 def _metadata():
+    # Import inside the function so the models register on Base.metadata at run time.
     from edge.db.base import Base
-    import app.domain.models  # noqa: F401 — registers suspect tables on Base.metadata
+    import app.domain.models  # noqa: F401 — registers sus_cameras + sus_detections
+
     return Base.metadata
 
 
 def upgrade() -> None:
-    # checkfirst so only the new suspect_* tables are created (edge tables already exist).
-    _metadata().create_all(op.get_bind(), checkfirst=True)
+    # checkfirst=True (create_all default) → creates only the not-yet-present tables.
+    _metadata().create_all(op.get_bind())
 
 
 def downgrade() -> None:
-    from sqlalchemy import text
-    for t in ("suspect_results", "suspect_jobs", "suspect_settings", "suspect_cameras"):
-        op.execute(text(f"DROP TABLE IF EXISTS {t} CASCADE"))
+    op.drop_table("sus_detections")
+    op.drop_table("sus_cameras")
