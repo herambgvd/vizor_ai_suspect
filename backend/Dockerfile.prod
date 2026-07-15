@@ -17,10 +17,14 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg curl \
  && rm -rf /var/lib/apt/lists/*
 
+# uv: fast resolver/installer (drop-in for pip). Installs into the system python.
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+ENV UV_SYSTEM_PYTHON=1 UV_NO_CACHE=1
+
 # Vendored platform + runtime deps (+ gunicorn for the prod server, NVML for GPU stats).
 COPY platform /edge
-RUN pip install -e "/edge[messaging,tasks,reports,system,storage,runtime,vector]" \
- && pip install gunicorn nvidia-ml-py
+RUN uv pip install --system -e "/edge[messaging,tasks,reports,system,storage,runtime,vector]" \
+ && uv pip install --system gunicorn nvidia-ml-py
 
 # Scenario source baked into the image (not bind-mounted).
 COPY backend/pyproject.toml ./
@@ -28,7 +32,7 @@ COPY backend/app ./app
 COPY backend/migrations ./migrations
 COPY backend/alembic.ini ./
 COPY backend/scripts ./scripts
-RUN pip install -e "."
+RUN uv pip install --system -e "."
 
 # Drop root.
 RUN useradd -r -u 10001 -m vizor && chown -R vizor:vizor /app /edge
