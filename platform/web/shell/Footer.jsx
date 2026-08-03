@@ -12,7 +12,7 @@ export default function Footer() {
     queryFn: () => api.get("/branding").then((r) => r.data),
     staleTime: 60_000,
   });
-  const name = data?.app_name || "wonin.ai";
+  const name = data?.app_name || "neubit.ai";
   const year = new Date().getFullYear();
 
   return (
@@ -21,7 +21,7 @@ export default function Footer() {
         <span>
           © {year} {name}. All rights reserved.
         </span>
-        <span className="hidden sm:inline">Powered by wonin.ai</span>
+        <span className="hidden sm:inline">Powered by neubit.ai</span>
       </div>
     </footer>
   );

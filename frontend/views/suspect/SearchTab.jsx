@@ -264,10 +264,10 @@ export default function SearchTab() {
           ) : results.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center gap-3 text-center"><Icon icon="heroicons-outline:video-camera" className="text-5xl text-card-border" /><div className="text-xs uppercase tracking-widest text-muted">No matches found</div><div className="text-xs text-muted">Try widening the colour, time range or confidence — or index the archive.</div></div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2">
               {results.map((r) => (
                 <article key={r.id} className="group rounded-lg border border-card-border bg-card overflow-hidden hover:border-foreground/25 transition">
-                  <div className="relative aspect-[4/5]">
+                  <div className="relative aspect-[3/4]">
                     <button type="button" onClick={() => setDetail(r)} title="View detail" className="block h-full w-full bg-black/40 overflow-hidden flex items-center justify-center cursor-pointer">
                       {r.thumbnail_url ? <img src={fileUrl(r.thumbnail_url)} alt="" className="h-full w-full object-cover transition group-hover:scale-[1.03]" /> : <Icon icon="heroicons-outline:user" className="text-2xl text-muted" />}
                     </button>
@@ -289,8 +289,8 @@ export default function SearchTab() {
                     </div>
                   </div>
                   {/* action */}
-                  <button type="button" onClick={() => findSimilar(r)} className="w-full px-2 py-1.5 text-[11px] font-semibold text-muted hover:text-background hover:bg-foreground transition flex items-center justify-center gap-1.5 border-t border-card-border">
-                    <Icon icon="heroicons-outline:sparkles" className="text-xs" />Find similar
+                  <button type="button" onClick={() => findSimilar(r)} className="w-full px-2 py-1 text-[10px] font-semibold text-muted hover:text-background hover:bg-foreground transition flex items-center justify-center gap-1 border-t border-card-border">
+                    <Icon icon="heroicons-outline:sparkles" className="text-[11px]" />Find similar
                   </button>
                 </article>
               ))}

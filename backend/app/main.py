@@ -1,4 +1,4 @@
-"""wonin.ai Suspect Search backend — the edge platform base + (later) suspect feature modules.
+"""neubit.ai Suspect Search backend — the edge platform base + (later) suspect feature modules.
 
 Run:   uvicorn app.main:app --reload
 Docker: see ../docker-compose.yml (migrations run first).
@@ -31,6 +31,14 @@ async def lifespan(app):
             )
             if created:
                 log.info("bootstrapped first admin: %s", settings.bootstrap_admin_email)
+    # Ensure the FRS-events face vector collection exists so Investigate can query
+    # it even before the first event is embedded (never break startup on failure).
+    try:
+        from .frs_events import index as _frs_index
+
+        _frs_index.ensure_collection()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("frs_events qdrant ensure_collection skipped: %s", exc)
     yield
 
 
@@ -38,7 +46,7 @@ from .api import domain_routers  # noqa: E402 — after lifespan is defined
 
 app = create_base_app(
     build_registry(),
-    title="wonin.ai Suspect Search",
+    title="neubit.ai Suspect Search",
     extra_routers=domain_routers(),
     lifespan=lifespan,
 )

@@ -178,10 +178,10 @@ export default function SuspectDashboard() {
             <span className="text-sm">No sightings yet — enable indexing on a camera.</span>
           </div>
         ) : (
-          <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-8 gap-2.5">
+          <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2">
             {recent.map((r) => (
               <Link key={r.id} href="/search" className="group rounded-lg border border-card-border bg-hover/40 overflow-hidden">
-                <div className="aspect-[3/4] bg-black/40 overflow-hidden flex items-center justify-center">
+                <div className="aspect-[4/5] bg-black/40 overflow-hidden flex items-center justify-center">
                   {r.thumbnail_url
                     ? <img src={fileUrl(r.thumbnail_url)} alt="" className="h-full w-full object-cover transition group-hover:scale-105" />
                     : <Icon icon="heroicons-outline:user" className="text-2xl text-muted" />}

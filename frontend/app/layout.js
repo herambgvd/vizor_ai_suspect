@@ -7,8 +7,8 @@ import { GeistSans } from "geist/font/sans";
 import Providers from "@/web/Providers";
 
 export const metadata = {
-  title: "wonin.ai",
-  description: "wonin.ai — suspect search platform",
+  title: "neubit.ai",
+  description: "neubit.ai — suspect search platform",
 };
 
 // Set the theme class before first paint to avoid a flash (reads localStorage).

@@ -83,6 +83,18 @@ services:
               count: 1
               capabilities: [gpu, video]
 
+  # Eocortex connector — live face-event listener stitched into the backend. Subscribes
+  # to the VMS event stream, filters "Face recognized", transforms + ingests in-process
+  # (→ crop store + embedding + SSE pop-up). Idles when EOCORTEX_ENABLED=0 (dev has no
+  # Eocortex); on the client box set EOCORTEX_ENABLED=1 + the VMS host/creds in .env.shared.
+  connector:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    restart: unless-stopped
+    env_file: .env.shared
+    networks: [vizor_shared]
+    volumes: ["./platform:/edge", "./backend:/app"]
+    command: python -m app.frs_events.connector
+
   frontend:
     build: { context: ./frontend, dockerfile: Dockerfile }
     restart: unless-stopped

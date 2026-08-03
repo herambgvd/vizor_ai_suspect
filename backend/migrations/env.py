@@ -23,6 +23,7 @@ import edge.branding.models  # noqa: F401
 import edge.reports.models  # noqa: F401
 import edge.settings.models  # noqa: F401 — app_settings (platform settings store)
 import app.domain.models  # noqa: F401 — suspect-search tables (sus_cameras, sus_detections)
+import app.frs_events.models  # noqa: F401 — frs_events (Eocortex FRS events)
 
 config = context.config
 if config.config_file_name:

@@ -3,6 +3,8 @@ export const menuItems = [
   { title: "Dashboard", icon: "heroicons-outline:home", link: "/" },
   { title: "Cameras", icon: "heroicons-outline:video-camera", link: "/cameras", perm: "suspect.camera.read" },
   { title: "Live", icon: "heroicons-outline:signal", link: "/live", perm: "suspect.camera.read" },
+  { title: "FRS Events", icon: "heroicons-outline:bolt", link: "/frs-events", perm: "suspect.camera.read" },
+  { title: "Investigate", icon: "heroicons-outline:magnifying-glass-circle", link: "/investigate", perm: "suspect.camera.read" },
   { title: "Search", icon: "heroicons-outline:magnifying-glass", link: "/search", perm: "suspect.search" },
   { title: "Audit", icon: "heroicons-outline:clipboard-document-list", link: "/audit", perm: "audit.read" },
   {
