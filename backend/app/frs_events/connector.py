@@ -1,13 +1,12 @@
-"""Eocortex connector — live face-event listener, stitched INTO the backend.
+"""Eocortex connector — MULTI-SERVER live listener, driven by the DB config.
 
-Replaces the standalone gateway script: a long-lived worker that subscribes to the
-Eocortex VMS event stream, filters ``Face recognized`` events (optionally by channel),
-transforms them to our event shape and ingests them DIRECTLY (in-process — no HTTP
-round-trip, no mTLS). Ingest then does the crop store + embedding + SSE pop-up.
-
-Hardened vs the PoC gateway: auto-reconnect with exponential backoff, a read timeout
-of None (idle streams don't kill it), a bounded reassembly buffer, and per-event error
-isolation. Config via env; DISABLED by default so dev (no Eocortex) just idles.
+The client has 3 Eocortex VMS servers, so we run ONE listener per enabled
+``EocortexServer`` row. A reconcile loop starts / stops / restarts listeners as the
+Settings UI edits config. Each listener subscribes to its VMS event stream, filters
+``Face recognized`` (optional per-server channel), transforms + ingests in-process
+(→ crop store + embedding + SSE pop-up), updates its server's status in the DB, and
+logs to Redis for the live log console. Hardened: async httpx (read timeout None),
+per-server reconnect with backoff, bounded reassembly buffer, per-event isolation.
 
 Run:  python -m app.frs_events.connector
 """
@@ -15,51 +14,35 @@ Run:  python -m app.frs_events.connector
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
-import os
 import re
 import uuid
+
+from sqlalchemy import select
 
 from edge.core.logging import get_logger
 from edge.db.base import get_sessionmaker
 
+from . import eocortex_logs as logbus
+from .models import EocortexServer
 from .service import ingest_event
 
 log = get_logger("frs_events.eocortex")
 
-_MAX_BUFFER = 5_000_000  # safety cap on the JSON reassembly buffer
-
-
-def _cfg() -> dict:
-    return {
-        "enabled": os.getenv("EOCORTEX_ENABLED", "0") == "1",
-        "host": os.getenv("EOCORTEX_HOST", "127.0.0.1"),
-        "port": os.getenv("EOCORTEX_PORT", "8080"),
-        "login": os.getenv("EOCORTEX_LOGIN", "root"),
-        "password": os.getenv("EOCORTEX_PASSWORD", ""),
-        "channel_id": os.getenv("EOCORTEX_CHANNEL_ID", "").strip(),  # blank = all channels
-        "gvd_vms_urid": os.getenv("GVD_VMS_URID", ""),
-    }
+_MAX_BUFFER = 5_000_000
+_RECONCILE_S = 8
 
 
 def _stable_event_id(raw: dict, channel_id) -> str:
-    """A stable id so re-delivery is idempotent, but distinct recognitions differ.
-
-    Prefer an Eocortex-provided id; else compose from channel + face + timestamp.
-    """
     eid = raw.get("EventId") or raw.get("Id")
     if eid:
         return f"eoc-{eid}"
     parts = [str(channel_id or raw.get("ChannelId") or "?"), str(raw.get("FaceId") or "?"), str(raw.get("Timestamp") or "?")]
-    return "eoc-" + re.sub(r"[^A-Za-z0-9_.-]+", "", "-".join(parts)) or f"eoc-{uuid.uuid4()}"
+    return ("eoc-" + re.sub(r"[^A-Za-z0-9_.-]+", "", "-".join(parts))) or f"eoc-{uuid.uuid4()}"
 
 
 def transform(raw: dict, gvd_vms_urid: str) -> dict:
-    """Eocortex raw ``Face recognized`` event → our ``face_recognition`` inner dict.
-
-    Mirrors the gateway's transform_payload; ingest_event's defensive parsers handle
-    the Timestamp (dd.mm.yyyy HH:MM:SS) + additional_data_list.
-    """
     sim = raw.get("Similarity")
     try:
         confidence = float(sim) * 100 if sim is not None else 100.0
@@ -87,75 +70,163 @@ def transform(raw: dict, gvd_vms_urid: str) -> dict:
     }
 
 
-async def handle_raw(text: str, cfg: dict) -> None:
-    """Parse one raw JSON message; ingest if it's a matching face-recognition event."""
-    try:
-        raw = json.loads(text)
-    except json.JSONDecodeError:
-        return
-    if not isinstance(raw, dict) or raw.get("EventDescription") != "Face recognized":
-        return
-    if cfg["channel_id"] and str(raw.get("ChannelId")) != cfg["channel_id"]:
-        return
-    fr = transform(raw, cfg["gvd_vms_urid"])
+async def _emit(level: str, server_name: str, message: str) -> None:
+    getattr(log, level if level in ("info", "warning", "error") else "info")("[%s] %s", server_name, message)
+    await logbus.publish(level, server_name, message)
+
+
+async def _set_status(server_id, status: str, error: str | None = None, bump: bool = False) -> None:
     try:
         async with get_sessionmaker()() as db:
-            ev, created = await ingest_event(db, fr)
-        if created:
-            log.info("eocortex ingested face=%s cam=%s event=%s", raw.get("FaceId"), raw.get("ChannelName"), ev.event_id if ev else "?")
-    except Exception as exc:  # noqa: BLE001 — one bad event must not drop the stream
-        log.warning("eocortex ingest failed face=%s err=%s", raw.get("FaceId"), exc)
+            row = await db.get(EocortexServer, server_id)
+            if row is None:
+                return
+            row.status = status
+            if status == "connected":
+                row.last_error = None
+            elif error is not None:
+                row.last_error = str(error)[:500]
+            if bump:
+                row.events_count = (row.events_count or 0) + 1
+                row.last_event_at = dt.datetime.now(dt.timezone.utc)
+            await db.commit()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("eocortex status update failed: %s", exc)
 
 
-async def _listen_once(cfg: dict) -> None:
-    """One connection to the Eocortex stream — reads until it drops (then caller retries)."""
-    import httpx
+class _Listener:
+    """One reconnecting connection to a single Eocortex server."""
 
-    url = f"http://{cfg['host']}:{cfg['port']}/event?login={cfg['login']}&password={cfg['password']}"
-    log.info("eocortex connecting host=%s:%s login=%s channel=%s", cfg["host"], cfg["port"], cfg["login"], cfg["channel_id"] or "ALL")
-    timeout = httpx.Timeout(connect=15.0, read=None, write=15.0, pool=None)  # read=None: idle streams stay open
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        async with client.stream("GET", url, headers={"Accept": "text/event-stream", "Connection": "keep-alive"}) as resp:
-            resp.raise_for_status()
-            log.info("eocortex stream connected")
-            buffer = ""
-            async for line in resp.aiter_lines():
-                data = (line or "").strip().lstrip("﻿")
-                if data.startswith("data:"):  # tolerate SSE-style framing
-                    data = data[5:].strip()
-                if not data:
-                    continue
-                if data.startswith("{") and data.endswith("}"):
-                    await handle_raw(data, cfg)
-                    buffer = ""
-                else:
-                    buffer += data
-                    if buffer.startswith("{") and buffer.endswith("}"):
-                        await handle_raw(buffer, cfg)
+    def __init__(self, server: dict):
+        self.s = server
+        self._task: asyncio.Task | None = None
+        self._stop = asyncio.Event()
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self._run())
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._task:
+            self._task.cancel()
+
+    async def _run(self) -> None:
+        s = self.s
+        cfg = {"channel_id": (s.get("channel_id") or "").strip(), "gvd_vms_urid": s.get("gvd_vms_urid") or ""}
+        backoff = 2
+        while not self._stop.is_set():
+            try:
+                await _set_status(s["id"], "connecting")
+                await _emit("info", s["name"], f"connecting {s['host']}:{s['port']} channel={cfg['channel_id'] or 'ALL'}")
+                await self._listen_once(s, cfg)
+                backoff = 2
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:  # noqa: BLE001
+                await _set_status(s["id"], "error", str(exc))
+                await _emit("error", s["name"], f"stream error: {exc} — reconnecting in {backoff}s")
+                try:
+                    await asyncio.wait_for(self._stop.wait(), timeout=backoff)
+                except asyncio.TimeoutError:
+                    pass
+                backoff = min(backoff * 2, 30)
+        await _set_status(s["id"], "offline")
+        await _emit("info", s["name"], "listener stopped")
+
+    async def _handle(self, text: str, cfg: dict) -> None:
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(raw, dict) or raw.get("EventDescription") != "Face recognized":
+            return
+        if cfg["channel_id"] and str(raw.get("ChannelId")) != cfg["channel_id"]:
+            return
+        fr = transform(raw, cfg["gvd_vms_urid"])
+        try:
+            async with get_sessionmaker()() as db:
+                ev, created = await ingest_event(db, fr)
+            if created:
+                await _set_status(self.s["id"], "connected", bump=True)
+                await _emit("info", self.s["name"], f"ingested face={raw.get('FaceId')} name={fr['person_data']['name']} cam={raw.get('ChannelName')}")
+        except Exception as exc:  # noqa: BLE001
+            await _emit("warning", self.s["name"], f"ingest failed face={raw.get('FaceId')}: {exc}")
+
+    async def _listen_once(self, s: dict, cfg: dict) -> None:
+        import httpx
+
+        url = f"http://{s['host']}:{s['port']}/event?login={s['login']}&password={s.get('password') or ''}"
+        timeout = httpx.Timeout(connect=15.0, read=None, write=15.0, pool=None)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream("GET", url, headers={"Accept": "text/event-stream", "Connection": "keep-alive"}) as resp:
+                resp.raise_for_status()
+                await _set_status(s["id"], "connected")
+                await _emit("info", s["name"], "stream connected")
+                buffer = ""
+                async for line in resp.aiter_lines():
+                    if self._stop.is_set():
+                        break
+                    data = (line or "").strip().lstrip("﻿")
+                    if data.startswith("data:"):
+                        data = data[5:].strip()
+                    if not data:
+                        continue
+                    if data.startswith("{") and data.endswith("}"):
+                        await self._handle(data, cfg)
                         buffer = ""
-                    elif len(buffer) > _MAX_BUFFER:
-                        log.warning("eocortex reassembly buffer overflow — resetting")
-                        buffer = ""
+                    else:
+                        buffer += data
+                        if buffer.startswith("{") and buffer.endswith("}"):
+                            await self._handle(buffer, cfg)
+                            buffer = ""
+                        elif len(buffer) > _MAX_BUFFER:
+                            buffer = ""
+
+
+def _sig(s: dict) -> str:
+    return json.dumps({k: s.get(k) for k in ("host", "port", "login", "password", "channel_id", "gvd_vms_urid")}, sort_keys=True)
+
+
+async def _load_enabled() -> list[dict]:
+    async with get_sessionmaker()() as db:
+        rows = (await db.execute(select(EocortexServer).where(EocortexServer.enabled.is_(True)))).scalars().all()
+        return [
+            {"id": r.id, "name": r.name, "host": r.host, "port": r.port, "login": r.login,
+             "password": r.password, "channel_id": r.channel_id, "gvd_vms_urid": r.gvd_vms_urid}
+            for r in rows
+        ]
 
 
 async def run() -> None:
-    cfg = _cfg()
-    if not cfg["enabled"]:
-        log.info("eocortex connector DISABLED (set EOCORTEX_ENABLED=1 + host/creds to enable). Idling.")
-        while True:
-            await asyncio.sleep(3600)
-    backoff = 2
+    log.info("eocortex connector started (DB-driven, multi-server)")
+    await logbus.publish("info", "connector", "connector started — watching for enabled servers")
+    listeners: dict = {}  # server_id -> (sig, _Listener)
     while True:
         try:
-            await _listen_once(cfg)
-            backoff = 2  # a clean end-of-stream → reconnect promptly
-            log.info("eocortex stream ended — reconnecting")
-        except asyncio.CancelledError:
-            raise
+            servers = await _load_enabled()
         except Exception as exc:  # noqa: BLE001
-            log.warning("eocortex stream error: %s — reconnecting in %ss", exc, backoff)
-            await asyncio.sleep(backoff)
-            backoff = min(backoff * 2, 30)
+            log.warning("eocortex load servers failed: %s", exc)
+            await asyncio.sleep(_RECONCILE_S)
+            continue
+        seen = set()
+        for s in servers:
+            seen.add(s["id"])
+            sig = _sig(s)
+            cur = listeners.get(s["id"])
+            if cur and cur[0] == sig:
+                continue
+            if cur:
+                cur[1].stop()
+                await _emit("info", s["name"], "config changed — restarting listener")
+            lis = _Listener(s)
+            lis.start()
+            listeners[s["id"]] = (sig, lis)
+        for sid in list(listeners):
+            if sid not in seen:
+                listeners[sid][1].stop()
+                del listeners[sid]
+                await _set_status(sid, "offline")
+        await asyncio.sleep(_RECONCILE_S)
 
 
 def main() -> None:

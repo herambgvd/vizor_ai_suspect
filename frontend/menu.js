@@ -16,6 +16,7 @@ export const menuItems = [
       { title: "API Keys", icon: "heroicons-outline:key", link: "/api-keys", perm: "apikey.manage" },
       { title: "Branding", icon: "heroicons-outline:swatch", link: "/branding", perm: "branding.manage" },
       { title: "Channels", icon: "heroicons-outline:bell-alert", link: "/channels", perm: "settings.manage" },
+      { title: "Eocortex Config", icon: "heroicons-outline:server-stack", link: "/eocortex", perm: "suspect.settings.manage" },
       { title: "Email Templates", icon: "heroicons-outline:envelope", link: "/email-templates", perm: "settings.manage" },
       { title: "General", icon: "heroicons-outline:adjustments-horizontal", link: "/general", perm: "settings.manage" },
       { title: "System Health", icon: "heroicons-outline:heart", link: "/system-health", perm: "system.read" },

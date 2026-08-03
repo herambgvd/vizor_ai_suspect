@@ -31,3 +31,28 @@ class FrsEvent(Base):
     embedding_id: Mapped[str | None] = mapped_column(String, nullable=True)       # Qdrant point id (Phase B)
     indexed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)  # embedded yet?
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class EocortexServer(Base):
+    """One Eocortex VMS the connector live-listens to. Multiple servers = multiple
+    parallel listeners (the client has 3). Config + runtime status live here so the
+    Settings UI can CRUD them and show per-server connection state."""
+
+    __tablename__ = "eocortex_servers"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    host: Mapped[str] = mapped_column(String, nullable=False)
+    port: Mapped[str] = mapped_column(String, nullable=False, default="8080")
+    login: Mapped[str] = mapped_column(String, nullable=False, default="root")
+    password: Mapped[str | None] = mapped_column(String, nullable=True)
+    channel_id: Mapped[str | None] = mapped_column(String, nullable=True)   # blank = all channels
+    gvd_vms_urid: Mapped[str | None] = mapped_column(String, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
+    # Runtime status (written by the connector).
+    status: Mapped[str] = mapped_column(String, nullable=False, default="offline")  # offline|connecting|connected|error
+    last_error: Mapped[str | None] = mapped_column(String, nullable=True)
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    events_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

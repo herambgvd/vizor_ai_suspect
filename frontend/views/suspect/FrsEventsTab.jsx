@@ -1,13 +1,13 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Icon } from "@iconify/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { Modal } from "@/web/kit";
-import { api, fileUrl, tokens } from "@/web/api";
+import { Button, ConfirmDialog, Modal } from "@/web/kit";
+import { api, apiError, fileUrl, tokens } from "@/web/api";
 import { fmt, fmtTime } from "./shared";
 
 // Absolute backend base for EventSource — native EventSource can't use axios' baseURL
@@ -29,6 +29,49 @@ export default function FrsEventsTab() {
   });
   const events = data || [];
   const [selected, setSelected] = useState(null); // event shown in the detail modal
+
+  // ── selection / delete ──
+  const [selectMode, setSelectMode] = useState(false);
+  const [picked, setPicked] = useState(() => new Set()); // row ids checked for bulk delete
+  const [confirm, setConfirm] = useState(null);          // drives ConfirmDialog
+  const invalidate = () => qc.invalidateQueries({ queryKey: ["frs-events"] });
+
+  const togglePick = (id) =>
+    setPicked((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const exitSelect = () => { setSelectMode(false); setPicked(new Set()); };
+
+  const delOne = useMutation({
+    mutationFn: (id) => api.delete(`/frs/events/${id}`),
+    onSuccess: () => { invalidate(); toast.success("Event deleted"); },
+    onError: (e) => toast.error(apiError(e)),
+  });
+  const delBulk = useMutation({
+    mutationFn: (body) => api.post("/frs/events/delete", body).then((r) => r.data),
+    onSuccess: (d) => { invalidate(); exitSelect(); toast.success(`Deleted ${d.deleted} event${d.deleted === 1 ? "" : "s"}`); },
+    onError: (e) => toast.error(apiError(e)),
+  });
+
+  const askDeleteOne = (e) => setConfirm({
+    title: "Delete event",
+    message: `Delete this event for "${e.name || e.person_id || "Unknown"}"? Its face vector and crop are also removed.`,
+    confirmLabel: "Delete",
+    icon: "heroicons-outline:trash",
+    onConfirm: () => { delOne.mutate(e.id, { onSuccess: () => { if (selected?.id === e.id) setSelected(null); } }); setConfirm(null); },
+  });
+  const askDeletePicked = () => setConfirm({
+    title: "Delete selected events",
+    message: `Permanently delete ${picked.size} selected event${picked.size === 1 ? "" : "s"} (with their face vectors and crops)?`,
+    confirmLabel: `Delete ${picked.size}`,
+    icon: "heroicons-outline:trash",
+    onConfirm: () => { delBulk.mutate({ ids: [...picked] }); setConfirm(null); },
+  });
+  const askDeleteAll = () => setConfirm({
+    title: "Delete ALL events",
+    message: `This permanently deletes ALL ${events.length}+ FRS events, their face vectors and crops. This cannot be undone.`,
+    confirmLabel: "Delete everything",
+    icon: "heroicons-outline:exclamation-triangle",
+    onConfirm: () => { delBulk.mutate({ all: true }); setConfirm(null); },
+  });
 
   // SSE: pop a toast for each NEW face the instant it lands + refresh the grid.
   const seenRef = useRef(new Set());
@@ -68,16 +111,35 @@ export default function FrsEventsTab() {
     return () => es.close();
   }, [qc, router]);
 
+  const allPicked = events.length > 0 && picked.size === events.length;
+
   return (
     <div className="flex flex-col min-h-0 h-full">
-      <div className="flex items-center justify-between px-1 pb-3">
+      <div className="flex items-center justify-between px-1 pb-3 gap-3">
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold text-foreground uppercase tracking-wider">{events.length} FRS EVENTS</span>
           <span className="inline-flex items-center gap-1 rounded-full border border-card-border bg-hover px-2 py-0.5 text-[10px] uppercase tracking-widest text-emerald-400">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" /> Live
           </span>
         </div>
-        <span className="text-[10px] uppercase tracking-widest text-muted">Select a face and press “Investigate” to trace it</span>
+
+        {/* actions */}
+        {events.length > 0 && (
+          selectMode ? (
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-muted">{picked.size} selected</span>
+              <button onClick={() => setPicked(allPicked ? new Set() : new Set(events.map((e) => e.id)))} className="text-[11px] text-muted hover:text-foreground transition">{allPicked ? "Clear all" : "Select all"}</button>
+              <Button variant="danger" icon="heroicons-outline:trash" disabled={picked.size === 0 || delBulk.isPending} onClick={askDeletePicked} className="!py-1.5 !px-2.5 text-xs">Delete{picked.size ? ` (${picked.size})` : ""}</Button>
+              <button onClick={askDeleteAll} className="text-[11px] text-red-400 hover:text-red-300 transition">Delete all</button>
+              <Button variant="secondary" onClick={exitSelect} className="!py-1.5 !px-2.5 text-xs">Done</Button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3">
+              <span className="hidden md:inline text-[10px] uppercase tracking-widest text-muted">Select a face and press “Investigate” to trace it</span>
+              <Button variant="secondary" icon="heroicons-outline:check-circle" onClick={() => setSelectMode(true)} className="!py-1.5 !px-2.5 text-xs">Select</Button>
+            </div>
+          )
+        )}
       </div>
 
       {isLoading ? (
@@ -90,35 +152,61 @@ export default function FrsEventsTab() {
       ) : (
         <div className="flex-1 min-h-0 overflow-y-auto">
           <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-1.5">
-            {events.map((e) => (
-              <article key={e.id} className="group rounded-lg border border-card-border bg-card overflow-hidden hover:border-foreground/25 transition">
-                <div className="relative aspect-square">
-                  <div className="h-full w-full bg-black/40 overflow-hidden flex items-center justify-center">
-                    {e.crop_url ? <img src={fileUrl(e.crop_url)} alt="" className="h-full w-full object-cover" /> : <Icon icon="heroicons-outline:user" className="text-2xl text-muted" />}
+            {events.map((e) => {
+              const isPicked = picked.has(e.id);
+              return (
+                <article key={e.id} className={`group rounded-lg border bg-card overflow-hidden transition ${isPicked ? "border-foreground ring-2 ring-foreground" : "border-card-border hover:border-foreground/25"}`}>
+                  <div
+                    className={`relative aspect-square ${selectMode ? "cursor-pointer" : ""}`}
+                    onClick={selectMode ? () => togglePick(e.id) : undefined}
+                  >
+                    <div className="h-full w-full bg-black/40 overflow-hidden flex items-center justify-center">
+                      {e.crop_url ? <img src={fileUrl(e.crop_url)} alt="" className="h-full w-full object-cover" /> : <Icon icon="heroicons-outline:user" className="text-2xl text-muted" />}
+                    </div>
+
+                    {/* select checkbox (select mode) */}
+                    {selectMode ? (
+                      <span className={`absolute top-1.5 left-1.5 h-5 w-5 rounded-md border flex items-center justify-center ${isPicked ? "bg-foreground border-foreground text-background" : "bg-black/55 border-white/60 text-transparent"}`}>
+                        <Icon icon="heroicons-solid:check" className="text-[13px]" />
+                      </span>
+                    ) : (
+                      <>
+                        <span className="absolute top-1.5 left-1.5 rounded bg-black/55 backdrop-blur-sm px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wider text-white/90 group-hover:opacity-0 transition">FRS</span>
+                        {/* hover trash — single delete */}
+                        <button
+                          type="button"
+                          title="Delete event"
+                          onClick={(ev) => { ev.stopPropagation(); askDeleteOne(e); }}
+                          className="absolute top-1 left-1 h-6 w-6 rounded-md bg-black/60 backdrop-blur-sm text-white/80 hover:bg-red-600 hover:text-white opacity-0 group-hover:opacity-100 transition flex items-center justify-center"
+                        >
+                          <Icon icon="heroicons-outline:trash" className="text-[13px]" />
+                        </button>
+                      </>
+                    )}
+
+                    {e.confidence != null && (
+                      <span className="absolute top-1.5 right-1.5 rounded bg-black/55 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums">{Math.round(e.confidence)}%</span>
+                    )}
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-2 pb-1 pt-6">
+                      <div className="text-[11px] font-medium text-white truncate">{e.name || e.person_id || "Unknown"}</div>
+                      <div className="text-[9px] text-white/70 truncate">{e.camera_name || "Camera"} · {fmtTime(e.occurred_at)}</div>
+                    </div>
                   </div>
-                  <span className="absolute top-1.5 left-1.5 rounded bg-black/55 backdrop-blur-sm px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wider text-white/90">FRS</span>
-                  {e.confidence != null && (
-                    <span className="absolute top-1.5 right-1.5 rounded bg-black/55 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums">{Math.round(e.confidence)}%</span>
-                  )}
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-2 pb-1 pt-6">
-                    <div className="text-[11px] font-medium text-white truncate">{e.name || e.person_id || "Unknown"}</div>
-                    <div className="text-[9px] text-white/70 truncate">{e.camera_name || "Camera"} · {fmtTime(e.occurred_at)}</div>
+                  <div className="px-1.5 py-1 flex items-center gap-1 flex-wrap min-h-[1.9rem]">
+                    {e.age != null && <span className="text-[9px] rounded bg-hover px-1 py-0.5 text-muted">{e.age}y</span>}
+                    {e.gender && <span className="text-[9px] rounded bg-hover px-1 py-0.5 text-muted capitalize">{e.gender}</span>}
+                    {e.emotion && <span className="text-[9px] rounded bg-hover px-1 py-0.5 text-muted capitalize">{e.emotion}</span>}
                   </div>
-                </div>
-                <div className="px-1.5 py-1 flex items-center gap-1 flex-wrap min-h-[1.9rem]">
-                  {e.age != null && <span className="text-[9px] rounded bg-hover px-1 py-0.5 text-muted">{e.age}y</span>}
-                  {e.gender && <span className="text-[9px] rounded bg-hover px-1 py-0.5 text-muted capitalize">{e.gender}</span>}
-                  {e.emotion && <span className="text-[9px] rounded bg-hover px-1 py-0.5 text-muted capitalize">{e.emotion}</span>}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelected(e)}
-                  className="w-full px-2 py-1 text-[10px] font-semibold text-muted hover:text-background hover:bg-foreground transition flex items-center justify-center gap-1 border-t border-card-border"
-                >
-                  <Icon icon="heroicons-outline:eye" className="text-[11px]" />View
-                </button>
-              </article>
-            ))}
+                  <button
+                    type="button"
+                    onClick={() => (selectMode ? togglePick(e.id) : setSelected(e))}
+                    className="w-full px-2 py-1 text-[10px] font-semibold text-muted hover:text-background hover:bg-foreground transition flex items-center justify-center gap-1 border-t border-card-border"
+                  >
+                    <Icon icon={selectMode ? "heroicons-outline:check" : "heroicons-outline:eye"} className="text-[11px]" />{selectMode ? (isPicked ? "Selected" : "Select") : "View"}
+                  </button>
+                </article>
+              );
+            })}
           </div>
         </div>
       )}
@@ -134,17 +222,29 @@ export default function FrsEventsTab() {
               {[["Name", selected.name || "Unknown"], ["Person ID", selected.person_id || "—"], ["Confidence", selected.confidence != null ? `${Math.round(selected.confidence)}%` : "—"], ["Camera", selected.camera_name || "—"], ["Time", fmt(selected.occurred_at)], ["Age", selected.age ?? "—"], ["Gender", selected.gender || "—"], ["Emotion", selected.emotion || "—"]].map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3 border-b border-card-border pb-1.5"><span className="text-muted">{k}</span><span className="text-foreground text-right capitalize">{v}</span></div>
               ))}
-              <button
-                type="button"
-                onClick={() => { const id = selected.id; setSelected(null); router.push(`/investigate?event=${id}`); }}
-                className="w-full mt-2 rounded-md px-3 py-2 text-xs font-semibold bg-foreground text-background inline-flex items-center justify-center gap-2"
-              >
-                <Icon icon="heroicons-outline:magnifying-glass-circle" />Investigate this face
-              </button>
+              <div className="flex gap-2 mt-2">
+                <button
+                  type="button"
+                  onClick={() => { const id = selected.id; setSelected(null); router.push(`/investigate?event=${id}`); }}
+                  className="flex-1 rounded-md px-3 py-2 text-xs font-semibold bg-foreground text-background inline-flex items-center justify-center gap-2"
+                >
+                  <Icon icon="heroicons-outline:magnifying-glass-circle" />Investigate this face
+                </button>
+                <button
+                  type="button"
+                  onClick={() => askDeleteOne(selected)}
+                  className="rounded-md px-3 py-2 text-xs font-semibold border border-red-500/40 text-red-400 hover:bg-red-500/10 inline-flex items-center justify-center gap-2"
+                >
+                  <Icon icon="heroicons-outline:trash" />Delete
+                </button>
+              </div>
             </div>
           </div>
         )}
       </Modal>
+
+      {/* Themed confirm for all destructive actions */}
+      <ConfirmDialog state={confirm} pending={delOne.isPending || delBulk.isPending} onClose={() => setConfirm(null)} />
     </div>
   );
 }

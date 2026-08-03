@@ -77,6 +77,17 @@ def upsert_face(point_id: str, vector: list[float], payload: dict) -> None:
     log.debug("frs_events qdrant upsert id=%s", point_id)
 
 
+def delete_faces(point_ids: list[str]) -> None:
+    """Remove face points from Qdrant (best-effort — collection may not exist yet)."""
+    if not point_ids:
+        return
+    try:
+        _get_client().delete(collection_name=COLLECTION, points_selector=point_ids)
+        log.debug("frs_events qdrant deleted %d points", len(point_ids))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("frs_events qdrant delete failed err=%s", exc)
+
+
 def search_faces(
     vector: list[float],
     limit: int = 50,

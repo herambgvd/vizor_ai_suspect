@@ -13,6 +13,7 @@ import datetime as dt
 import uuid
 
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -199,6 +200,34 @@ async def embed_and_index(event_id: str) -> bool:
         await db.commit()
         log.info("frs event indexed id=%s point=%s", event_id, point_id)
         return True
+
+
+async def delete_events(db: AsyncSession, ids: list[str] | None = None, *, all_events: bool = False) -> int:
+    """Delete FRS events (by row-id list, or every event when ``all_events``) and
+    clean up their Qdrant vectors + RustFS crops. Returns the number removed."""
+    q = select(FrsEvent)
+    if not all_events:
+        if not ids:
+            return 0
+        q = q.where(FrsEvent.id.in_([uuid.UUID(str(i)) for i in ids]))
+    rows = (await db.execute(q)).scalars().all()
+    if not rows:
+        return 0
+
+    point_ids = [str(r.id) for r in rows]
+    storage = get_storage()
+    for r in rows:
+        if r.crop_key:
+            try:
+                await storage.delete(r.crop_key)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("frs crop delete skip key=%s err=%s", r.crop_key, exc)
+    await run_in_threadpool(index.delete_faces, point_ids)
+
+    await db.execute(sa_delete(FrsEvent).where(FrsEvent.id.in_([r.id for r in rows])))
+    await db.commit()
+    log.info("frs deleted %d events (all=%s)", len(rows), all_events)
+    return len(rows)
 
 
 async def reindex_all() -> dict:

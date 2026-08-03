@@ -28,7 +28,7 @@ from edge.db.base import get_db
 from ..domain.permissions import SusPerm
 from .models import FrsEvent
 from .schemas import FrsEventOut
-from .service import ingest_event
+from .service import delete_events, ingest_event
 
 log = get_logger("frs_events.api")
 
@@ -72,6 +72,29 @@ async def list_events(
         q = q.where(FrsEvent.person_id == person_id)
     rows = (await db.execute(q.limit(limit))).scalars().all()
     return [await _out(e) for e in rows]
+
+
+@frs_router.post("/delete")
+async def bulk_delete_events(
+    payload: dict = Body(...),
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_permission(SusPerm.CAMERA_MANAGE)),
+):
+    """Delete many events at once — body ``{"ids": [...]}`` or ``{"all": true}``."""
+    removed = await delete_events(db, payload.get("ids") or [], all_events=bool(payload.get("all")))
+    return {"deleted": removed}
+
+
+@frs_router.delete("/{event_row_id}")
+async def delete_event(
+    event_row_id: str,
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_permission(SusPerm.CAMERA_MANAGE)),
+):
+    removed = await delete_events(db, [event_row_id])
+    if not removed:
+        raise HTTPException(status_code=404, detail="event not found")
+    return {"deleted": removed}
 
 
 @frs_router.get("/{event_row_id}/similar")
