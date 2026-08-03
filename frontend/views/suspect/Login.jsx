@@ -133,7 +133,7 @@ export default function SuspectLogin() {
                 <Icon icon="heroicons-solid:magnifying-glass" className="text-white text-2xl" />
               </div>
               <div>
-                <div className="text-lg font-semibold tracking-tight text-white leading-none">Neubit</div>
+                <div className="text-lg font-semibold tracking-tight text-white leading-none">wonin.ai</div>
                 <div className="text-[11px] uppercase tracking-[0.2em] text-blue-300/70 mt-1">Suspect Search</div>
               </div>
             </div>
@@ -169,7 +169,7 @@ export default function SuspectLogin() {
               <div className="h-9 w-9 rounded-lg bg-gradient-to-br from-blue-400 to-indigo-600 flex items-center justify-center">
                 <Icon icon="heroicons-solid:magnifying-glass" className="text-white text-xl" />
               </div>
-              <div className="text-base font-semibold text-white">Neubit <span className="text-blue-300/70 font-normal">Suspect Search</span></div>
+              <div className="text-base font-semibold text-white">wonin.ai <span className="text-blue-300/70 font-normal">Suspect Search</span></div>
             </div>
 
             {mfaToken ? (
@@ -219,7 +219,7 @@ export default function SuspectLogin() {
             )}
 
             <div className="mt-8 flex items-center justify-between text-[11px] text-slate-500">
-              <span>© {new Date().getFullYear()} Neubit · Suspect Search</span>
+              <span>© {new Date().getFullYear()} wonin.ai · Suspect Search</span>
               <span className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animation: "susPulse 1.6s ease-in-out infinite" }} /> System secure</span>
             </div>
           </div>

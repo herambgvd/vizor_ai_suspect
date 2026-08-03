@@ -53,6 +53,33 @@ async function startWhep(video, whepUrl, onFail) {
 }
 
 // One VMS wall tile. Streams the live WebRTC feed when the camera is online.
+// ROI may be a single polygon [[x,y],…] or a list of polygons [[[x,y],…],…].
+function normPolys(roi) {
+  if (!Array.isArray(roi) || !roi.length) return [];
+  if (typeof roi[0]?.[0] === "number") return [roi];
+  return roi.filter((p) => Array.isArray(p) && p.length >= 3);
+}
+
+// Draws the camera's ROI region over the live feed. Matches the CamerasTab RoiEditor
+// EXACTLY so the region lands on the same pixels: the editor stores points 0..1
+// relative to a 16:9 box whose image is object/background-COVER fitted, with an SVG
+// `viewBox 0..100 / preserveAspectRatio=none`. The Live tile reproduces that same
+// 16:9 box + cover video (see Tile), so this overlay uses the identical convention.
+function RoiOverlay({ roi }) {
+  const polys = normPolys(roi);
+  if (!polys.length) return null;
+  return (
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none"
+      className="absolute inset-0 h-full w-full pointer-events-none z-10">
+      {polys.map((pts, i) => (
+        <polygon key={i} points={pts.map((p) => `${p[0] * 100},${p[1] * 100}`).join(" ")}
+          fill="rgba(56,189,248,0.16)" stroke="rgba(56,189,248,0.95)"
+          strokeWidth="0.5" strokeLinejoin="round" />
+      ))}
+    </svg>
+  );
+}
+
 function Tile({ cam, last }) {
   const videoRef = useRef(null);
   const [state, setState] = useState("connecting"); // connecting | live | offline | unavailable
@@ -100,9 +127,14 @@ function Tile({ cam, last }) {
   }
 
   return (
-    <div className="relative bg-black rounded-sm overflow-hidden border border-white/10 group">
-      <video ref={videoRef} autoPlay muted playsInline onPlaying={() => setState("live")}
-        className="absolute inset-0 h-full w-full object-cover bg-black" />
+    <div className="relative bg-black rounded-sm overflow-hidden border border-white/10 group flex items-center justify-center">
+      {/* 16:9 stage — identical to the CamerasTab RoiEditor box (aspect-video + COVER
+          fit), so the ROI overlay lands on exactly the same pixels as when it was drawn. */}
+      <div className="relative w-full aspect-video">
+        <video ref={videoRef} autoPlay muted playsInline onPlaying={() => setState("live")}
+          className="absolute inset-0 h-full w-full object-cover bg-black" />
+        {state === "live" && <RoiOverlay roi={cam.roi} />}
+      </div>
 
       {/* placeholder when not live */}
       {state !== "live" && (

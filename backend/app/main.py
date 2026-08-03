@@ -1,4 +1,4 @@
-"""Neubit Suspect Search backend — the edge platform base + (later) suspect feature modules.
+"""wonin.ai Suspect Search backend — the edge platform base + (later) suspect feature modules.
 
 Run:   uvicorn app.main:app --reload
 Docker: see ../docker-compose.yml (migrations run first).
@@ -38,7 +38,7 @@ from .api import domain_routers  # noqa: E402 — after lifespan is defined
 
 app = create_base_app(
     build_registry(),
-    title="Neubit Suspect Search",
+    title="wonin.ai Suspect Search",
     extra_routers=domain_routers(),
     lifespan=lifespan,
 )
