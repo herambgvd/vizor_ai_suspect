@@ -233,7 +233,22 @@ async def events_stream(request: Request, token: str = Query(...)):
 
     from . import bus
 
-    q = bus.subscribe()
+    # A pump task owns the Redis pub/sub generator (cross-process) and drains it into
+    # a bounded queue; the SSE loop races the QUEUE for keepalive so a 15s timeout
+    # never cancels — and thus never corrupts — the underlying pub/sub connection.
+    q: asyncio.Queue = asyncio.Queue(maxsize=100)
+
+    async def _pump():
+        try:
+            async for item in bus.subscribe():
+                try:
+                    q.put_nowait(item)
+                except asyncio.QueueFull:
+                    pass
+        except asyncio.CancelledError:
+            pass
+
+    task = asyncio.create_task(_pump())
 
     async def _gen():
         try:
@@ -247,7 +262,7 @@ async def events_stream(request: Request, token: str = Query(...)):
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
         finally:
-            bus.unsubscribe(q)
+            task.cancel()
 
     return StreamingResponse(
         _gen(),

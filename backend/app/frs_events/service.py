@@ -124,7 +124,7 @@ async def ingest_event(db: AsyncSession, fr: dict) -> tuple[FrsEvent | None, boo
         from . import bus
 
         crop_url = await get_storage().url(ev.crop_key) if ev.crop_key else None
-        bus.publish({
+        await bus.publish({
             "id": str(ev.id), "event_id": ev.event_id, "name": ev.name, "person_id": ev.person_id,
             "confidence": ev.confidence, "camera_name": ev.camera_name,
             "occurred_at": ev.occurred_at.isoformat() if ev.occurred_at else None,
