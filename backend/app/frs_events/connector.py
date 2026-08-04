@@ -25,7 +25,7 @@ from edge.core.logging import get_logger
 from edge.db.base import get_sessionmaker
 
 from . import eocortex_logs as logbus
-from .models import EocortexServer
+from .models import EocortexChannel, EocortexNvr, EocortexServer
 from .service import ingest_event
 
 log = get_logger("frs_events.eocortex")
@@ -42,7 +42,7 @@ def _stable_event_id(raw: dict, channel_id) -> str:
     return ("eoc-" + re.sub(r"[^A-Za-z0-9_.-]+", "", "-".join(parts))) or f"eoc-{uuid.uuid4()}"
 
 
-def transform(raw: dict, gvd_vms_urid: str) -> dict:
+def transform(raw: dict, gvd_vms_urid: str, camera_name: str | None = None) -> dict:
     sim = raw.get("Similarity")
     try:
         confidence = float(sim) * 100 if sim is not None else 100.0
@@ -60,7 +60,7 @@ def transform(raw: dict, gvd_vms_urid: str) -> dict:
             "confidence": confidence,
             "match_lists": [g.strip() for g in groups.split(",") if g.strip()] if groups else [],
         },
-        "camera_data": {"gvd_vms_urid": gvd_vms_urid, "camera_name": raw.get("ChannelName")},
+        "camera_data": {"gvd_vms_urid": gvd_vms_urid, "camera_name": camera_name or raw.get("ChannelName")},
         "crop_view_image_data": {"encoded_image": raw.get("ImageBytes")},
         "additional_data_list": [
             f"age_estimation: {raw.get('Age')}",
@@ -112,19 +112,26 @@ class _Listener:
 
     async def _run(self) -> None:
         s = self.s
-        cfg = {"channel_id": (s.get("channel_id") or "").strip(), "gvd_vms_urid": s.get("gvd_vms_urid") or ""}
+        # channel_id → {urid, name} for enabled channels that declare a channel_id.
+        cmap = {
+            str(c["channel_id"]): {"urid": c.get("gvd_vms_urid") or "", "name": c.get("channel_name")}
+            for c in s.get("channels", [])
+            if c.get("enabled") and (c.get("channel_id") or "").strip()
+        }
+        cfg = {"cmap": cmap, "has_channels": bool(cmap)}
         backoff = 2
         while not self._stop.is_set():
             try:
                 await _set_status(s["id"], "connecting")
-                await _emit("info", s["name"], f"connecting {s['host']}:{s['port']} channel={cfg['channel_id'] or 'ALL'}")
+                await _emit("info", s["name"], f"connecting {s['ip']}:{s['port']} channels={len(cmap) or 'ALL'}")
                 await self._listen_once(s, cfg)
                 backoff = 2
             except asyncio.CancelledError:
                 break
             except Exception as exc:  # noqa: BLE001
-                await _set_status(s["id"], "error", str(exc))
-                await _emit("error", s["name"], f"stream error: {exc} — reconnecting in {backoff}s")
+                msg = str(exc) or type(exc).__name__  # some httpx errors (ConnectTimeout) have empty str
+                await _set_status(s["id"], "error", msg)
+                await _emit("error", s["name"], f"stream error: {msg} — reconnecting in {backoff}s")
                 try:
                     await asyncio.wait_for(self._stop.wait(), timeout=backoff)
                 except asyncio.TimeoutError:
@@ -140,9 +147,16 @@ class _Listener:
             return
         if not isinstance(raw, dict) or raw.get("EventDescription") != "Face recognized":
             return
-        if cfg["channel_id"] and str(raw.get("ChannelId")) != cfg["channel_id"]:
-            return
-        fr = transform(raw, cfg["gvd_vms_urid"])
+        # Resolve the channel → gvd_vms_urid + camera name. If channels are configured
+        # on this NVR, only ingest events whose ChannelId matches one of them.
+        if cfg["has_channels"]:
+            match = cfg["cmap"].get(str(raw.get("ChannelId")))
+            if match is None:
+                return
+            urid, camera_name = match["urid"], match["name"]
+        else:
+            urid, camera_name = "", raw.get("ChannelName")
+        fr = transform(raw, urid, camera_name)
         try:
             async with get_sessionmaker()() as db:
                 ev, created = await ingest_event(db, fr)
@@ -155,7 +169,7 @@ class _Listener:
     async def _listen_once(self, s: dict, cfg: dict) -> None:
         import httpx
 
-        url = f"http://{s['host']}:{s['port']}/event?login={s['login']}&password={s.get('password') or ''}"
+        url = f"http://{s['ip']}:{s['port']}/event?login={s['username']}&password={s.get('password') or ''}"
         timeout = httpx.Timeout(connect=15.0, read=None, write=15.0, pool=None)
         async with httpx.AsyncClient(timeout=timeout) as client:
             async with client.stream("GET", url, headers={"Accept": "text/event-stream", "Connection": "keep-alive"}) as resp:
@@ -184,16 +198,35 @@ class _Listener:
 
 
 def _sig(s: dict) -> str:
-    return json.dumps({k: s.get(k) for k in ("host", "port", "login", "password", "channel_id", "gvd_vms_urid")}, sort_keys=True)
+    return json.dumps(
+        {"ip": s.get("ip"), "port": s.get("port"), "username": s.get("username"),
+         "password": s.get("password"), "channels": s.get("channels")},
+        sort_keys=True, default=str,
+    )
 
 
 async def _load_enabled() -> list[dict]:
+    """Enabled Eocortex Servers (VMS), each with its channel map aggregated across
+    its enabled NVRs (channel_id → gvd_vms_urid/name)."""
     async with get_sessionmaker()() as db:
-        rows = (await db.execute(select(EocortexServer).where(EocortexServer.enabled.is_(True)))).scalars().all()
+        servers = (await db.execute(select(EocortexServer).where(EocortexServer.enabled.is_(True)))).scalars().all()
+        nvrs = (await db.execute(select(EocortexNvr))).scalars().all()
+        chans = (await db.execute(select(EocortexChannel))).scalars().all()
+        nvr_server = {n.id: n.server_id for n in nvrs}
+        nvr_enabled = {n.id: n.enabled for n in nvrs}
+        by_server: dict = {}
+        for c in chans:
+            sid = nvr_server.get(c.nvr_id)
+            if sid is None or not nvr_enabled.get(c.nvr_id, False):
+                continue
+            by_server.setdefault(sid, []).append(
+                {"channel_id": c.channel_id, "gvd_vms_urid": c.gvd_vms_urid,
+                 "channel_name": c.channel_name, "enabled": c.enabled}
+            )
         return [
-            {"id": r.id, "name": r.name, "host": r.host, "port": r.port, "login": r.login,
-             "password": r.password, "channel_id": r.channel_id, "gvd_vms_urid": r.gvd_vms_urid}
-            for r in rows
+            {"id": r.id, "name": r.name, "ip": r.ip, "port": r.port, "username": r.username,
+             "password": r.password, "channels": by_server.get(r.id, [])}
+            for r in servers
         ]
 
 

@@ -26,30 +26,32 @@ from edge.db.base import get_db
 
 from ..domain.permissions import SusPerm
 from . import eocortex_logs as logbus
-from .models import EocortexServer
+from .models import EocortexChannel, EocortexNvr, EocortexServer
 
 router = APIRouter(prefix="/frs/eocortex", tags=["eocortex"])
 
 
+_PERM = Depends(require_permission(SusPerm.SETTINGS_MANAGE))
+
+
+# ══ Eocortex Server (VMS connection — the connector connects here) ══
 class ServerIn(BaseModel):
     name: str
-    host: str
+    ip: str
     port: str = "8080"
-    login: str = "root"
+    username: str = "root"
     password: str | None = None
-    channel_id: str | None = None
-    gvd_vms_urid: str | None = None
+    extra: dict = {}
     enabled: bool = True
 
 
 class ServerOut(BaseModel):
     id: uuid.UUID
     name: str
-    host: str
+    ip: str
     port: str
-    login: str
-    channel_id: str | None = None
-    gvd_vms_urid: str | None = None
+    username: str
+    extra: dict = {}
     enabled: bool
     status: str
     last_error: str | None = None
@@ -61,60 +63,196 @@ class ServerOut(BaseModel):
         from_attributes = True
 
 
-def _out(s: EocortexServer) -> ServerOut:
+def _srv_out(s: EocortexServer) -> ServerOut:
     o = ServerOut.model_validate(s)
     o.has_password = bool(s.password)
     return o
 
 
 @router.get("/servers", response_model=list[ServerOut])
-async def list_servers(db: AsyncSession = Depends(get_db), _=Depends(require_permission(SusPerm.SETTINGS_MANAGE))):
+async def list_servers(db: AsyncSession = Depends(get_db), _=_PERM):
     rows = (await db.execute(select(EocortexServer).order_by(EocortexServer.created_at))).scalars().all()
-    return [_out(s) for s in rows]
+    return [_srv_out(s) for s in rows]
 
 
 @router.post("/servers", response_model=ServerOut, status_code=201)
-async def create_server(body: ServerIn, db: AsyncSession = Depends(get_db), _=Depends(require_permission(SusPerm.SETTINGS_MANAGE))):
+async def create_server(body: ServerIn, db: AsyncSession = Depends(get_db), _=_PERM):
     s = EocortexServer(**body.model_dump())
     db.add(s)
     await db.commit()
     await db.refresh(s)
-    return _out(s)
+    return _srv_out(s)
 
 
 @router.put("/servers/{sid}", response_model=ServerOut)
-async def update_server(sid: uuid.UUID, body: ServerIn, db: AsyncSession = Depends(get_db), _=Depends(require_permission(SusPerm.SETTINGS_MANAGE))):
+async def update_server(sid: uuid.UUID, body: ServerIn, db: AsyncSession = Depends(get_db), _=_PERM):
     s = await db.get(EocortexServer, sid)
     if s is None:
         raise HTTPException(status_code=404, detail="server not found")
-    data = body.model_dump()
-    for k, v in data.items():
-        # Keep the existing password when the edit form leaves it blank.
-        if k == "password" and (v is None or v == ""):
+    for k, v in body.model_dump().items():
+        if k == "password" and (v is None or v == ""):  # blank keeps current
             continue
         setattr(s, k, v)
     await db.commit()
     await db.refresh(s)
-    return _out(s)
+    return _srv_out(s)
 
 
 @router.delete("/servers/{sid}", status_code=204)
-async def delete_server(sid: uuid.UUID, db: AsyncSession = Depends(get_db), _=Depends(require_permission(SusPerm.SETTINGS_MANAGE))):
+async def delete_server(sid: uuid.UUID, db: AsyncSession = Depends(get_db), _=_PERM):
     s = await db.get(EocortexServer, sid)
     if s is not None:
-        await db.delete(s)
+        await db.delete(s)  # NVRs + channels cascade
         await db.commit()
 
 
 @router.post("/servers/{sid}/toggle", response_model=ServerOut)
-async def toggle_server(sid: uuid.UUID, db: AsyncSession = Depends(get_db), _=Depends(require_permission(SusPerm.SETTINGS_MANAGE))):
+async def toggle_server(sid: uuid.UUID, db: AsyncSession = Depends(get_db), _=_PERM):
     s = await db.get(EocortexServer, sid)
     if s is None:
         raise HTTPException(status_code=404, detail="server not found")
     s.enabled = not s.enabled
     await db.commit()
     await db.refresh(s)
-    return _out(s)
+    return _srv_out(s)
+
+
+# ══ Channels (under an NVR) ══
+class ChannelIn(BaseModel):
+    nvr_id: uuid.UUID
+    channel_name: str
+    gvd_vms_urid: str | None = None
+    channel_id: str | None = None
+    extra: dict = {}
+    enabled: bool = True
+
+
+class ChannelOut(BaseModel):
+    id: uuid.UUID
+    nvr_id: uuid.UUID
+    channel_name: str
+    gvd_vms_urid: str | None = None
+    channel_id: str | None = None
+    extra: dict = {}
+    enabled: bool
+
+    class Config:
+        from_attributes = True
+
+
+def _chan_out(c: EocortexChannel) -> ChannelOut:
+    return ChannelOut.model_validate(c)
+
+
+# ══ NVR (config metadata under a Server — the "Eocortex Config" tree) ══
+class NvrIn(BaseModel):
+    server_id: uuid.UUID
+    name: str
+    ip: str | None = None
+    port: str | None = None
+    username: str | None = None
+    password: str | None = None
+    extra: dict = {}
+    enabled: bool = True
+
+
+class NvrOut(BaseModel):
+    id: uuid.UUID
+    server_id: uuid.UUID
+    name: str
+    ip: str | None = None
+    port: str | None = None
+    username: str | None = None
+    extra: dict = {}
+    enabled: bool
+    has_password: bool = False
+    channels: list[ChannelOut] = []
+
+    class Config:
+        from_attributes = True
+
+
+def _nvr_out(n: EocortexNvr, channels: list[EocortexChannel] | None = None) -> NvrOut:
+    o = NvrOut.model_validate(n)
+    o.has_password = bool(n.password)
+    o.channels = [_chan_out(c) for c in (channels or [])]
+    return o
+
+
+@router.get("/nvrs", response_model=list[NvrOut])
+async def list_nvrs(db: AsyncSession = Depends(get_db), _=_PERM):
+    """NVR tree — each NVR with its nested channels."""
+    nvrs = (await db.execute(select(EocortexNvr).order_by(EocortexNvr.created_at))).scalars().all()
+    chans = (await db.execute(select(EocortexChannel).order_by(EocortexChannel.created_at))).scalars().all()
+    by_nvr: dict = {}
+    for c in chans:
+        by_nvr.setdefault(c.nvr_id, []).append(c)
+    return [_nvr_out(n, by_nvr.get(n.id, [])) for n in nvrs]
+
+
+@router.post("/nvrs", response_model=NvrOut, status_code=201)
+async def create_nvr(body: NvrIn, db: AsyncSession = Depends(get_db), _=_PERM):
+    if await db.get(EocortexServer, body.server_id) is None:
+        raise HTTPException(status_code=404, detail="server not found")
+    n = EocortexNvr(**body.model_dump())
+    db.add(n)
+    await db.commit()
+    await db.refresh(n)
+    return _nvr_out(n)
+
+
+@router.put("/nvrs/{nid}", response_model=NvrOut)
+async def update_nvr(nid: uuid.UUID, body: NvrIn, db: AsyncSession = Depends(get_db), _=_PERM):
+    n = await db.get(EocortexNvr, nid)
+    if n is None:
+        raise HTTPException(status_code=404, detail="NVR not found")
+    for k, v in body.model_dump().items():
+        if k == "password" and (v is None or v == ""):
+            continue
+        setattr(n, k, v)
+    await db.commit()
+    await db.refresh(n)
+    return _nvr_out(n)
+
+
+@router.delete("/nvrs/{nid}", status_code=204)
+async def delete_nvr(nid: uuid.UUID, db: AsyncSession = Depends(get_db), _=_PERM):
+    n = await db.get(EocortexNvr, nid)
+    if n is not None:
+        await db.delete(n)  # channels cascade
+        await db.commit()
+
+
+# ══ Channel CRUD ══
+@router.post("/channels", response_model=ChannelOut, status_code=201)
+async def create_channel(body: ChannelIn, db: AsyncSession = Depends(get_db), _=_PERM):
+    if await db.get(EocortexNvr, body.nvr_id) is None:
+        raise HTTPException(status_code=404, detail="NVR not found")
+    c = EocortexChannel(**body.model_dump())
+    db.add(c)
+    await db.commit()
+    await db.refresh(c)
+    return _chan_out(c)
+
+
+@router.put("/channels/{cid}", response_model=ChannelOut)
+async def update_channel(cid: uuid.UUID, body: ChannelIn, db: AsyncSession = Depends(get_db), _=_PERM):
+    c = await db.get(EocortexChannel, cid)
+    if c is None:
+        raise HTTPException(status_code=404, detail="channel not found")
+    for k, v in body.model_dump().items():
+        setattr(c, k, v)
+    await db.commit()
+    await db.refresh(c)
+    return _chan_out(c)
+
+
+@router.delete("/channels/{cid}", status_code=204)
+async def delete_channel(cid: uuid.UUID, db: AsyncSession = Depends(get_db), _=_PERM):
+    c = await db.get(EocortexChannel, cid)
+    if c is not None:
+        await db.delete(c)
+        await db.commit()
 
 
 @router.get("/logs")
