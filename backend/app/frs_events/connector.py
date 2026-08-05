@@ -35,11 +35,18 @@ _RECONCILE_S = 8
 
 
 def _stable_event_id(raw: dict, channel_id) -> str:
-    eid = raw.get("EventId") or raw.get("Id")
-    if eid:
-        return f"eoc-{eid}"
-    parts = [str(channel_id or raw.get("ChannelId") or "?"), str(raw.get("FaceId") or "?"), str(raw.get("Timestamp") or "?")]
-    return ("eoc-" + re.sub(r"[^A-Za-z0-9_.-]+", "", "-".join(parts))) or f"eoc-{uuid.uuid4()}"
+    # Eocortex's `EventId` is the event-RULE id — CONSTANT across every "Face
+    # recognized" detection — so it must NOT be the idempotency key (using it collapses
+    # all faces into one row). FaceId + a per-event timestamp (BinaryTimestamp is a
+    # high-precision tick count) is unique per detection, yet still dedups genuine
+    # re-deliveries of the same detection.
+    parts = [
+        str(raw.get("ChannelId") or channel_id or "?"),
+        str(raw.get("FaceId") or "?"),
+        str(raw.get("BinaryTimestamp") or raw.get("ZonedTimestamp") or raw.get("Timestamp") or "?"),
+    ]
+    key = re.sub(r"[^A-Za-z0-9_.-]+", "", "-".join(parts))
+    return f"eoc-{key}" if key.strip("-.?") else f"eoc-{uuid.uuid4()}"
 
 
 def transform(raw: dict, gvd_vms_urid: str, camera_name: str | None = None) -> dict:

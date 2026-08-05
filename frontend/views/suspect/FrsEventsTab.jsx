@@ -22,12 +22,18 @@ function _sseBase() {
 export default function FrsEventsTab() {
   const router = useRouter();
   const qc = useQueryClient();
+  const PAGE_SIZE = 100;
+  const [page, setPage] = useState(0);
   const { data, isLoading } = useQuery({
-    queryKey: ["frs-events"],
-    queryFn: () => api.get("/frs/events", { params: { limit: 120 } }).then((r) => r.data),
+    queryKey: ["frs-events", page],
+    queryFn: () => api.get("/frs/events", { params: { limit: PAGE_SIZE, offset: page * PAGE_SIZE } }).then((r) => r.data),
     refetchInterval: 30000, // slow safety-net; the SSE stream is the real-time path
+    keepPreviousData: true,
   });
-  const events = data || [];
+  const events = data?.items || [];
+  const total = data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  useEffect(() => { if (page > totalPages - 1) setPage(totalPages - 1); }, [totalPages, page]); // clamp after deletes
   const [selected, setSelected] = useState(null); // event shown in the detail modal
 
   // ── selection / delete ──
@@ -67,7 +73,7 @@ export default function FrsEventsTab() {
   });
   const askDeleteAll = () => setConfirm({
     title: "Delete ALL events",
-    message: `This permanently deletes ALL ${events.length}+ FRS events, their face vectors and crops. This cannot be undone.`,
+    message: `This permanently deletes ALL ${total} FRS events, their face vectors and crops. This cannot be undone.`,
     confirmLabel: "Delete everything",
     icon: "heroicons-outline:exclamation-triangle",
     onConfirm: () => { delBulk.mutate({ all: true }); setConfirm(null); },
@@ -117,7 +123,7 @@ export default function FrsEventsTab() {
     <div className="flex flex-col min-h-0 h-full">
       <div className="flex items-center justify-between px-1 pb-3 gap-3">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold text-foreground uppercase tracking-wider">{events.length} FRS EVENTS</span>
+          <span className="text-sm font-semibold text-foreground uppercase tracking-wider">{total} FRS EVENTS</span>
           <span className="inline-flex items-center gap-1 rounded-full border border-card-border bg-hover px-2 py-0.5 text-[10px] uppercase tracking-widest text-emerald-400">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" /> Live
           </span>
@@ -207,6 +213,22 @@ export default function FrsEventsTab() {
                 </article>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Pagination */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between px-1 pt-3 shrink-0 border-t border-card-border mt-2">
+          <span className="text-[11px] text-muted">
+            Showing {total === 0 ? 0 : page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of {total}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button onClick={() => setPage(0)} disabled={page === 0} className="px-2 py-1 rounded-md text-[11px] text-muted hover:text-foreground hover:bg-hover disabled:opacity-40 disabled:pointer-events-none transition">« First</button>
+            <button onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0} className="px-2.5 py-1 rounded-md text-xs border border-card-border text-foreground hover:bg-hover disabled:opacity-40 disabled:pointer-events-none transition">Prev</button>
+            <span className="px-2 text-xs text-muted tabular-nums">Page {page + 1} / {totalPages}</span>
+            <button onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))} disabled={page >= totalPages - 1} className="px-2.5 py-1 rounded-md text-xs border border-card-border text-foreground hover:bg-hover disabled:opacity-40 disabled:pointer-events-none transition">Next</button>
+            <button onClick={() => setPage(totalPages - 1)} disabled={page >= totalPages - 1} className="px-2 py-1 rounded-md text-[11px] text-muted hover:text-foreground hover:bg-hover disabled:opacity-40 disabled:pointer-events-none transition">Last »</button>
           </div>
         </div>
       )}

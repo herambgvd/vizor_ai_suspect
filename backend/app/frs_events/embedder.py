@@ -58,6 +58,38 @@ def _largest_face(faces: list[dict]) -> dict | None:
     return max(faces, key=area)
 
 
+def _pad(frame: np.ndarray, ratio: float = 0.6) -> np.ndarray:
+    """Add a replicate border so SCRFD has margin around an edge-to-edge face.
+
+    Eocortex sends TIGHT face crops (the face fills the frame). SCRFD is a detector
+    trained on faces with surrounding context, so it often finds nothing on a tight
+    crop → we'd fall back to an UNALIGNED whole-crop resize (garbage ArcFace vector).
+    Padding gives it the margin it needs; the detected bbox/landmarks are then in the
+    padded frame's coordinates, so alignment happens on the padded frame."""
+    h, w = frame.shape[:2]
+    m = int(round(max(h, w) * ratio))
+    return cv2.copyMakeBorder(frame, m, m, m, m, cv2.BORDER_REPLICATE)
+
+
+def _detect_and_align(engine: TritonEngine, frame: np.ndarray) -> np.ndarray | None:
+    """SCRFD-detect the largest face in ``frame`` and 5-landmark align it, or None."""
+    try:
+        faces = engine.detect_faces(frame)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("frs embed detect failed err=%s", exc)
+        return None
+    best = _largest_face(faces)
+    if best is None:
+        return None
+    fh, fw = frame.shape[:2]
+    try:
+        aligned = align_face(frame, best["bbox"], best.get("landmarks"), fw, fh)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("frs embed align failed err=%s", exc)
+        return None
+    return aligned if (aligned is not None and aligned.size) else None
+
+
 def embed_face(jpeg_bytes: bytes) -> list[float] | None:
     """JPEG bytes → 512-d L2-normalised ArcFace vector, or None on hard failure."""
     if not jpeg_bytes:
@@ -72,26 +104,17 @@ def embed_face(jpeg_bytes: bytes) -> list[float] | None:
         return None
 
     engine = _get_engine()
-    fh, fw = frame.shape[:2]
 
-    aligned: np.ndarray | None = None
-    try:
-        faces = engine.detect_faces(frame)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("frs embed detect failed err=%s", exc)
-        faces = []
-
-    best = _largest_face(faces)
-    if best is not None:
-        try:
-            aligned = align_face(frame, best["bbox"], best.get("landmarks"), fw, fh)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("frs embed align failed err=%s", exc)
-            aligned = None
-
-    # Fallback: no detected/alignable face → the crop is likely already a tight
-    # face; resize the whole thing to 112×112 and embed it as-is.
-    if aligned is None or aligned.size == 0:
+    # ArcFace needs a 5-landmark ALIGNED face — so we detect (SCRFD) to get the
+    # landmarks, not to "find" the face. Eocortex sends TIGHT crops where SCRFD often
+    # detects nothing, so if the raw crop fails we retry on a PADDED copy (gives the
+    # detector margin). Only if BOTH fail do we resize the whole crop unaligned — a
+    # last-resort, low-quality vector.
+    aligned = _detect_and_align(engine, frame)
+    if aligned is None:
+        aligned = _detect_and_align(engine, _pad(frame))
+    if aligned is None:
+        log.warning("frs embed: no face detected even after padding — unaligned fallback")
         try:
             aligned = cv2.resize(frame, _ARCFACE_SIZE)
         except Exception as exc:  # noqa: BLE001

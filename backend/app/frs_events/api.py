@@ -15,7 +15,7 @@ import json
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from edge.auth.deps import require_permission
@@ -57,21 +57,31 @@ async def _out(e: FrsEvent) -> FrsEventOut:
     return o
 
 
-@frs_router.get("", response_model=list[FrsEventOut])
+@frs_router.get("")
 async def list_events(
     db: AsyncSession = Depends(get_db),
     _=Depends(require_permission(SusPerm.CAMERA_READ)),
-    limit: int = Query(60, le=200),
+    limit: int = Query(100, le=200),
+    offset: int = Query(0, ge=0),
     camera: str | None = Query(None),
     person_id: str | None = Query(None),
 ):
-    q = select(FrsEvent).order_by(FrsEvent.occurred_at.desc().nullslast(), FrsEvent.created_at.desc())
+    """Paginated FRS events (newest first). Returns ``{items, total, limit, offset}``."""
+    filt = []
     if camera:
-        q = q.where(FrsEvent.camera_name == camera)
+        filt.append(FrsEvent.camera_name == camera)
     if person_id:
-        q = q.where(FrsEvent.person_id == person_id)
-    rows = (await db.execute(q.limit(limit))).scalars().all()
-    return [await _out(e) for e in rows]
+        filt.append(FrsEvent.person_id == person_id)
+    total = (await db.execute(select(func.count(FrsEvent.id)).where(*filt))).scalar() or 0
+    q = (
+        select(FrsEvent)
+        .where(*filt)
+        .order_by(FrsEvent.occurred_at.desc().nullslast(), FrsEvent.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = (await db.execute(q)).scalars().all()
+    return {"items": [await _out(e) for e in rows], "total": total, "limit": limit, "offset": offset}
 
 
 @frs_router.post("/delete")
