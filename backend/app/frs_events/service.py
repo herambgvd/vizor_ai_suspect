@@ -101,17 +101,24 @@ async def ingest_event(db: AsyncSession, fr: dict) -> tuple[FrsEvent | None, boo
         emotion=(add.get("emotion") or None),
     )
 
-    # Decode + store the cropped face (best-effort — a bad image must not drop the event).
+    # Decode + store the cropped face (best-effort — a bad image must not drop the
+    # event). Every skip/failure logs a DISTINCT reason so "no image from Eocortex"
+    # is never confused with "storage write failed" (disk full / perms) when the
+    # crop stops appearing in the UI.
     b64 = img.get("encoded_image")
-    if b64:
+    if not b64:
+        log.warning("frs crop skipped event=%s: Eocortex payload has no image bytes (ImageBytes empty)", event_id)
+    else:
         try:
             raw = base64.b64decode(b64, validate=False)
-            if raw:
+            if not raw:
+                log.warning("frs crop skipped event=%s: image bytes decoded to empty", event_id)
+            else:
                 key = f"frs/events/{event_id}.jpg"
                 await get_storage().put(key, raw, "image/jpeg")
                 ev.crop_key = key
         except Exception as exc:  # noqa: BLE001
-            log.warning("frs crop store failed event=%s err=%s", event_id, exc)
+            log.warning("frs crop store FAILED event=%s err=%s (storage full / perms?)", event_id, exc)
 
     db.add(ev)
     await db.commit()

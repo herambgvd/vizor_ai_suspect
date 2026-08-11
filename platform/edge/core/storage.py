@@ -338,6 +338,18 @@ def get_storage() -> Storage:
 files_router = APIRouter()
 
 
+def _cache_headers(key: str) -> dict:
+    """Browser-cache policy for a served blob. Event/snapshot face crops are keyed by
+    a unique event id and NEVER overwritten, so they can cache immutably for a year —
+    this is what stops a 100-crop grid (which re-renders on every live refresh) from
+    re-downloading + re-decrypting every image each time. Other media (branding logo,
+    user avatars) can be replaced under the same key, so they get a short cache that
+    revalidates within the hour."""
+    if key.startswith(("frs/events/", "snapshots/", "crops/")):
+        return {"Cache-Control": "public, max-age=31536000, immutable"}
+    return {"Cache-Control": "public, max-age=3600"}
+
+
 @files_router.get("/files/{key:path}")
 async def serve_local_file(key: str):
     """Stream a blob stored by the LOCAL backend.
@@ -348,20 +360,23 @@ async def serve_local_file(key: str):
 
     Protected (encrypt-at-rest) keys can't be streamed raw off disk — they're read
     through the backend so they're decrypted in memory before reaching the client.
+    Immutable media carries a long Cache-Control so the browser serves repeats from
+    cache instead of hitting the backend (+ decrypt) again.
     """
     storage = get_storage()
     ctype = mimetypes.guess_type(key)[0] or "application/octet-stream"
+    headers = _cache_headers(key)
     if isinstance(storage, LocalStorage):
         path = storage._path(key)  # reuse the same escape-safe key→path mapping
         if not path.is_file():
             raise NotFoundError(f"object not found: {key}")
         if _encrypts(key):
             # Decrypt in memory; never hand the browser the ciphertext on disk.
-            return Response(content=_dec(key, path.read_bytes()), media_type=ctype)
+            return Response(content=_dec(key, path.read_bytes()), media_type=ctype, headers=headers)
         # FileResponse streams the file efficiently and infers the Content-Type.
-        return FileResponse(os.fspath(path), media_type=ctype)
+        return FileResponse(os.fspath(path), media_type=ctype, headers=headers)
     # S3 (or other remote) backend: encrypt-at-rest media is proxied here so it can
     # be decrypted in memory before reaching the client (a direct bucket URL would
     # serve ciphertext). Plain media uses direct presigned URLs and never hits this.
     raw = await storage.get(key)
-    return Response(content=_dec(key, raw), media_type=ctype)
+    return Response(content=_dec(key, raw), media_type=ctype, headers=headers)

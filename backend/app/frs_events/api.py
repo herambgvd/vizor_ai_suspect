@@ -65,9 +65,18 @@ async def list_events(
     offset: int = Query(0, ge=0),
     camera: str | None = Query(None),
     person_id: str | None = Query(None),
+    with_image: bool = Query(True),
 ):
-    """Paginated FRS events (newest first). Returns ``{items, total, limit, offset}``."""
+    """Paginated FRS events (newest first). Returns ``{items, total, limit, offset}``.
+
+    ``with_image`` (default true) hides events whose face crop never stored (e.g. an
+    Eocortex event that arrived without ImageBytes) — those render as blank cards, so
+    by default they're excluded from BOTH the count and the page for a clean grid.
+    Pass ``with_image=false`` to see every event including image-less ones.
+    """
     filt = []
+    if with_image:
+        filt.append(FrsEvent.crop_key.isnot(None))
     if camera:
         filt.append(FrsEvent.camera_name == camera)
     if person_id:

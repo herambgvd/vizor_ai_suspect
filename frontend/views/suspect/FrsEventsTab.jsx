@@ -33,7 +33,10 @@ export default function FrsEventsTab() {
   const events = data?.items || [];
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  useEffect(() => { if (page > totalPages - 1) setPage(totalPages - 1); }, [totalPages, page]); // clamp after deletes
+  // Clamp the page ONLY on a real shrink (after deletes) — guarded by total>0 so a
+  // transient empty/loading response (total momentarily 0 → totalPages 1) can never
+  // yank the user back to page 1 while they're browsing history.
+  useEffect(() => { if (total > 0 && page > totalPages - 1) setPage(totalPages - 1); }, [totalPages, page, total]);
   const [selected, setSelected] = useState(null); // event shown in the detail modal
 
   // ── selection / delete ──
@@ -79,8 +82,19 @@ export default function FrsEventsTab() {
     onConfirm: () => { delBulk.mutate({ all: true }); setConfirm(null); },
   });
 
+  // Auto-refresh the grid ONLY while the user is on page 1 (the newest-first live
+  // view). Once they page back into history, freeze the list so their place holds —
+  // otherwise the constant Eocortex stream refetches + reshuffles the offset window
+  // under them, which felt like "jumping back to page 1". pageRef keeps the live
+  // handler reading the CURRENT page without re-opening the EventSource each page
+  // change; a short debounce collapses bursts so a busy feed doesn't hammer the query.
+  const pageRef = useRef(page);
+  useEffect(() => { pageRef.current = page; }, [page]);
+  const refreshTimer = useRef(null);
+
   // SSE: pop a toast for each NEW face the instant it lands + refresh the grid.
   const seenRef = useRef(new Set());
+  const toastCooldownRef = useRef(false); // rate-limit the pop-up on a busy feed
   useEffect(() => {
     const token = tokens.access;
     if (!token) return undefined;
@@ -90,31 +104,53 @@ export default function FrsEventsTab() {
       try { e = JSON.parse(msg.data); } catch { return; }
       if (!e?.id || seenRef.current.has(e.id)) return;
       seenRef.current.add(e.id);
-      qc.invalidateQueries({ queryKey: ["frs-events"] }); // new card appears instantly
+      // Only the live (first) page auto-updates; history stays put. Debounced.
+      if (pageRef.current === 0 && !refreshTimer.current) {
+        refreshTimer.current = setTimeout(() => {
+          refreshTimer.current = null;
+          qc.invalidateQueries({ queryKey: ["frs-events"] });
+        }, 1200);
+      }
+      // Rate-limit: on a busy Eocortex feed faces land many-per-second. Show at most
+      // one pop-up every 2.5s so the notifications don't flood the screen. It renders
+      // TOP-CENTER (not bottom-right) so it never sits on top of the pagination
+      // controls, and carries an explicit ✕ so it can be dismissed at once.
+      if (toastCooldownRef.current) return;
+      toastCooldownRef.current = true;
+      setTimeout(() => { toastCooldownRef.current = false; }, 2500);
       toast.custom(
         (tid) => (
-          <div
-            onClick={() => { toast.dismiss(tid); setSelected(e); }}
-            className="flex items-center gap-3 rounded-lg border border-card-border bg-card shadow-2xl p-2.5 pr-4 cursor-pointer hover:border-foreground/30 transition w-[330px]"
-          >
-            <div className="h-14 w-14 rounded-md overflow-hidden bg-black/40 shrink-0 flex items-center justify-center">
-              {e.crop_url ? <img src={fileUrl(e.crop_url)} alt="" className="h-full w-full object-cover" /> : <Icon icon="heroicons-outline:user" className="text-xl text-muted" />}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="text-[10px] uppercase tracking-widest text-emerald-400 font-semibold">New face detected</span>
+          <div className="relative flex items-center gap-3 rounded-lg border border-card-border bg-card shadow-2xl p-2.5 pr-9 w-[330px]">
+            <div
+              onClick={() => { toast.dismiss(tid); setSelected(e); }}
+              className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer"
+            >
+              <div className="h-14 w-14 rounded-md overflow-hidden bg-black/40 shrink-0 flex items-center justify-center">
+                {e.crop_url ? <img src={fileUrl(e.crop_url)} alt="" className="h-full w-full object-cover" /> : <Icon icon="heroicons-outline:user" className="text-xl text-muted" />}
               </div>
-              <div className="text-sm font-medium text-foreground truncate">{e.name || e.person_id || "Unknown"}</div>
-              <div className="text-[11px] text-muted truncate">{e.camera_name || "Camera"} · {fmtTime(e.occurred_at)}{e.confidence != null ? ` · ${Math.round(e.confidence)}%` : ""}</div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="text-[10px] uppercase tracking-widest text-emerald-400 font-semibold">New face detected</span>
+                </div>
+                <div className="text-sm font-medium text-foreground truncate">{e.name || e.person_id || "Unknown"}</div>
+                <div className="text-[11px] text-muted truncate">{e.camera_name || "Camera"} · {fmtTime(e.occurred_at)}{e.confidence != null ? ` · ${Math.round(e.confidence)}%` : ""}</div>
+              </div>
             </div>
-            <Icon icon="heroicons-outline:magnifying-glass-circle" className="text-muted shrink-0" />
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={(ev) => { ev.stopPropagation(); toast.dismiss(tid); }}
+              className="absolute top-1.5 right-1.5 h-6 w-6 rounded-md text-muted hover:text-foreground hover:bg-hover transition flex items-center justify-center"
+            >
+              <Icon icon="heroicons-outline:x-mark" className="text-base" />
+            </button>
           </div>
         ),
-        { duration: 6000 },
+        { duration: 4000, position: "top-center" },
       );
     };
-    return () => es.close();
+    return () => { es.close(); if (refreshTimer.current) { clearTimeout(refreshTimer.current); refreshTimer.current = null; } };
   }, [qc, router]);
 
   const allPicked = events.length > 0 && picked.size === events.length;
@@ -167,7 +203,7 @@ export default function FrsEventsTab() {
                     onClick={selectMode ? () => togglePick(e.id) : undefined}
                   >
                     <div className="h-full w-full bg-black/40 overflow-hidden flex items-center justify-center">
-                      {e.crop_url ? <img src={fileUrl(e.crop_url)} alt="" className="h-full w-full object-cover" /> : <Icon icon="heroicons-outline:user" className="text-2xl text-muted" />}
+                      {e.crop_url ? <img src={fileUrl(e.crop_url)} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <Icon icon="heroicons-outline:user" className="text-2xl text-muted" />}
                     </div>
 
                     {/* select checkbox (select mode) */}

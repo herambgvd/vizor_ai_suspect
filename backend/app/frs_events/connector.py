@@ -163,6 +163,13 @@ class _Listener:
             urid, camera_name = match["urid"], match["name"]
         else:
             urid, camera_name = "", raw.get("ChannelName")
+        # DIAGNOSTIC: if the expected image field is empty, surface every key of the
+        # raw "Face recognized" event (long strings summarised as <Nb>) so we can see
+        # whether Eocortex simply stopped sending the crop or moved it to another
+        # field name. This is why crops show as blank in the UI despite events flowing.
+        if not raw.get("ImageBytes"):
+            _keys = {k: (f"<{len(v)}b>" if isinstance(v, str) and len(v) > 64 else v) for k, v in raw.items()}
+            log.warning("frs NO ImageBytes face=%s cam=%s keys=%s", raw.get("FaceId"), raw.get("ChannelName"), _keys)
         fr = transform(raw, urid, camera_name)
         try:
             async with get_sessionmaker()() as db:

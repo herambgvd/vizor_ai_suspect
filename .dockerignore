@@ -1,0 +1,20 @@
+# Build artifacts / caches — never needed inside the image, and shipping them
+# bloats the build context (the frontend .next cache alone is ~half a GB).
+.git
+**/.git
+**/node_modules
+**/.next
+**/__pycache__
+**/*.pyc
+**/.venv
+.venv
+data
+**/data
+dist
+*.tar
+*.tar.gz
+*.tgz
+.env
+.env.*
+**/.DS_Store
+license
